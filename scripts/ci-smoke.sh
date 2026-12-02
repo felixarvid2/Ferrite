@@ -26,4 +26,12 @@ fi
 
 export FERRITE_BIN="$PWD/target/release/ferrite"
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-$HOME/.local/share/cef}"
-.claude/skills/ferrite-e2e/scripts/smoke.sh --shot "$SHOT"
+if .claude/skills/ferrite-e2e/scripts/smoke.sh --shot "$SHOT"; then exit 0; fi
+# Diagnostics: run the browser once more with Chromium's own logging.
+echo "---- ferrite with --enable-logging=stderr (20 s) ----"
+Xvfb :89 -screen 0 1280x800x24 >/dev/null 2>&1 & XP=$!
+sleep 1
+DISPLAY=:89 FERRITE_DATA_DIR="$(mktemp -d)" RUST_LOG=debug timeout 20 "$FERRITE_BIN" --no-sandbox \
+  --enable-logging=stderr --v=0 about:blank 2>&1 | tail -80 || true
+kill $XP 2>/dev/null || true
+exit 1
