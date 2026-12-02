@@ -118,7 +118,6 @@ jobs:
         if: steps.update.outputs.changed == 'true'
         timeout-minutes: 15
         run: |
-          CEF_PATH=$HOME/.local/share/cef cargo build --release
           scripts/ci-smoke.sh "$RUNNER_TEMP/smoke.png"
 
       - uses: actions/upload-artifact@v4
