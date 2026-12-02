@@ -22,12 +22,21 @@ on:
         description: "Attach the signed APK to the ferrite-v<version> release (created if missing)"
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: true
+      ref:
+        description: "Commit to build (default: the caller's)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ferrite-android-${{ github.ref }}
+  group: ferrite-android-${{ github.workflow }}-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
   cancel-in-progress: ${{ !inputs.publish }}
 
 env:
@@ -43,6 +52,8 @@ jobs:
         working-directory: android/rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -65,6 +76,8 @@ jobs:
       generated_key: ${{ steps.keystore.outputs.generated }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: actions/setup-java@v4
         with:
@@ -183,13 +196,15 @@ jobs:
 
   release:
     name: publish release
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: inputs.publish
     needs: [rust, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: ferrite-android-apk
@@ -207,7 +222,7 @@ jobs:
             gh release upload "$tag" "${files[@]}" --clobber
             notes="$(gh release view "$tag" --json body -q .body)"
           else
-            gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
+            gh release create "$tag" "${files[@]}" --target "$(git rev-parse HEAD)" \
               --title "Ferrite $tag" --notes-file android/RELEASE_NOTES.md
             notes="$(cat android/RELEASE_NOTES.md)"
           fi

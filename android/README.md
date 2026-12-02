@@ -89,7 +89,9 @@ code is derived from it.
 
 ## Signing
 
-Android only installs an update if it is signed with the same key as the installed app. Add your key once:
+Android only installs an update if it is signed with the same key as the installed app. Add your key once,
+most easily with `scripts/make-release-keys.sh android` (creates the keystore and stores the four secrets with
+the GitHub CLI; see `docs/UPDATES.md`), or by hand:
 
 ```sh
 keytool -genkeypair -keystore ferrite-release.jks -alias ferrite -keyalg RSA -keysize 4096 -validity 10000
