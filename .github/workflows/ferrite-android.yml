@@ -36,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ferrite-android-${{ github.ref }}
+  group: ferrite-android-${{ github.workflow }}-${{ github.ref }}-${{ inputs.publish && 'publish' || 'check' }}
   cancel-in-progress: ${{ !inputs.publish }}
 
 env:
