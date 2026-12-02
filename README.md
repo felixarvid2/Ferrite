@@ -241,6 +241,11 @@ sudo apt install ./dist/ferrite_0.1.0_amd64.deb
   sandbox itself. The packager downloads `appimagetool` from the AppImage
   project's GitHub releases. Without FUSE, run it with
   `APPIMAGE_EXTRACT_AND_RUN=1`.
+- **Automatic updates**: release `.deb` packages (0.5.1 and later) add Ferrite's
+  signed apt repository, so `apt upgrade` and Ubuntu's unattended upgrades keep
+  Ferrite up to date. Security updates (newer Chromium, RustSec fixes) are
+  prepared and tested every week as a pull request; merging it releases them.
+  See [docs/UPDATES.md](docs/UPDATES.md).
 
 ## Profiles & data locations
 

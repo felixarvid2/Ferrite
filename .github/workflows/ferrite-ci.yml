@@ -89,3 +89,18 @@ jobs:
       - name: Adblock scriptlets file is valid
         run: |
           python3 -I -c "import json; d=json.load(open('resources/adblock/ubo-scriptlets.json')); assert len(d) > 100, len(d)"
+
+      - name: Build
+        run: CEF_PATH=$HOME/.local/share/cef cargo build --release
+
+      - name: Smoke test in the real browser (Xvfb)
+        timeout-minutes: 10
+        run: scripts/ci-smoke.sh "$RUNNER_TEMP/smoke.png"
+
+      - name: Smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-smoke
+          path: ${{ runner.temp }}/smoke*.png
+          if-no-files-found: ignore

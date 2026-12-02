@@ -1,0 +1,155 @@
+name: ferrite-security-updates
+
+# Weekly security updates, prepared automatically and approved by a person:
+#   1. scripts/security-update.sh looks for a newer Chromium (`cef` crate) and
+#      for Rust crates with RustSec advisories, applies them and bumps the patch
+#      version;
+#   2. the same checks as CI run on the result (fmt, clippy, tests for Ferrite
+#      and Ferrite-mcp, the Android library's tests, and a smoke test in the
+#      real browser under Xvfb);
+#   3. only if all of that passes, the change goes to the branch
+#      security-update/<version> with a pull request (or, if Actions may not open
+#      pull requests in this repository, an issue linking the branch).
+# Merging that pull request releases it (ferrite-auto-release.yml): Ferrite
+# (amd64 + arm64), the Android APK and Ferrite-mcp; installed .deb packages then
+# update through apt (docs/UPDATES.md). A failing step stops everything (GitHub
+# e-mails the repository owner about failed scheduled runs).
+#
+# Manual runs: dry_run=true does steps 1-2 only; force=true prepares a release
+# even without findings (e.g. to ship the apt repository for the first time).
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check and test only: no branch, no pull request"
+        type: boolean
+        default: false
+      force:
+        description: "Prepare a release even if nothing needs updating"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ferrite-security-updates
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+      version: ${{ steps.update.outputs.version }}
+    steps:
+      - name: Only main may open a pull request
+        if: github.ref != 'refs/heads/main' && !inputs.dry_run
+        run: echo "Run with dry_run=true on other branches." && exit 1
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Look for updates
+        id: update
+        run: |
+          scripts/security-update.sh ${{ inputs.force && '--force' || '' }}
+          cat security-update.md >> "$GITHUB_STEP_SUMMARY"
+          mv security-update.md "$RUNNER_TEMP/security-update.md"
+
+      - name: Build dependencies
+        if: steps.update.outputs.changed == 'true'
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          missing=""
+          for p in cmake ninja-build g++ pkg-config libnss3 libgbm1 libasound2t64; do
+            dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"
+          done
+          [ -z "$missing" ] && exit 0
+          APT="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+          sudo apt-get $APT update
+          sudo apt-get $APT install -y --no-install-recommends $missing
+
+      - name: Install CEF
+        if: steps.update.outputs.changed == 'true'
+        run: scripts/setup-cef.sh
+
+      - name: Checks (fmt, clippy, tests; Ferrite and Ferrite-mcp)
+        if: steps.update.outputs.changed == 'true'
+        run: |
+          export CEF_PATH=$HOME/.local/share/cef LD_LIBRARY_PATH=$HOME/.local/share/cef
+          EDITION="--features ferrite/mcp-edition,ferrite-mcp/mcp-edition"
+          cargo fmt --all --check
+          cargo clippy --release --workspace --all-targets -- -D warnings
+          cargo clippy --release --workspace --all-targets $EDITION -- -D warnings
+          cargo test --release --workspace
+          cargo test --release --workspace $EDITION
+          (cd android/rust && cargo test --release)
+
+      - name: Smoke test in the real browser (Xvfb)
+        if: steps.update.outputs.changed == 'true'
+        timeout-minutes: 15
+        run: |
+          CEF_PATH=$HOME/.local/share/cef cargo build --release
+          scripts/ci-smoke.sh "$RUNNER_TEMP/smoke.png"
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.update.outputs.changed == 'true'
+        with:
+          name: security-update-smoke
+          path: ${{ runner.temp }}/smoke*.png
+          if-no-files-found: ignore
+
+      - name: Pull request
+        if: steps.update.outputs.changed == 'true' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.update.outputs.version }}
+        run: |
+          branch="security-update/$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A app/Cargo.toml Cargo.toml Cargo.lock android/gradle.properties android/rust/Cargo.lock packaging/RELEASE_NOTES.md packaging/RELEASE_NOTES-mcp.md
+          git commit -q -m "Security update $VERSION" -m "Prepared by ferrite-security-updates: newer Chromium and/or crates with RustSec fixes."
+          git push -f origin "$branch"
+          {
+            cat "$RUNNER_TEMP/security-update.md"
+            echo
+            echo "Checked in [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID): fmt, clippy and tests (Ferrite and Ferrite-mcp), the Android library's tests and a smoke test in the real browser."
+            echo
+            echo "**Merging this pull request publishes Ferrite $VERSION, the Android APK and Ferrite-mcp $VERSION** (ferrite-auto-release.yml); installed .deb packages then update through apt."
+          } > body.md
+          existing="$(gh pr list --head "$branch" --state open --json url --jq '.[0].url')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --body-file body.md && echo "Updated $existing" && exit 0
+          fi
+          if gh pr create --base main --head "$branch" --title "Security update $VERSION" --body-file body.md; then
+            exit 0
+          fi
+          if [ -n "$(gh issue list --state open --search "\"Security update $VERSION is ready\" in:title" --json number --jq '.[0].number')" ]; then
+            echo "An issue for $VERSION is already open."; exit 0
+          fi
+          # Actions may not be allowed to open pull requests here: ask by issue instead.
+          echo >> body.md
+          echo "Open the pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1" >> body.md
+          gh issue create --title "Security update $VERSION is ready" --body-file body.md

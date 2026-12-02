@@ -1,0 +1,109 @@
+name: ferrite-apt
+
+# Publishes the signed apt repository that installed .deb packages update from
+# (docs/UPDATES.md). It is a flat repository kept as the assets of the release
+# "apt-ferrite" (Ferrite) or "apt-ferrite-mcp" (Ferrite-mcp), rebuilt from the
+# .deb files of the two newest releases of that edition. ferrite-release.yml
+# runs it after every release; run it by hand to rebuild the index.
+#
+# Needs the secret APT_SIGNING_KEY (ASCII-armoured secret key) and optionally
+# APT_SIGNING_PASSPHRASE. Without the key the job is skipped with a warning.
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "standard (Ferrite) or mcp (Ferrite-mcp)"
+        type: choice
+        options: [standard, mcp]
+        default: standard
+  workflow_call:
+    inputs:
+      edition:
+        type: string
+        default: standard
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ferrite-apt-${{ inputs.edition }}
+  cancel-in-progress: false
+
+jobs:
+  repo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+      APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Settings
+        id: s
+        run: |
+          if [ "${{ inputs.edition }}" = mcp ]; then
+            echo "pkg=ferrite-mcp" >> "$GITHUB_OUTPUT"; echo "prefix=ferrite-mcp-v" >> "$GITHUB_OUTPUT"; echo "label=Ferrite-mcp" >> "$GITHUB_OUTPUT"
+          else
+            echo "pkg=ferrite" >> "$GITHUB_OUTPUT"; echo "prefix=ferrite-v" >> "$GITHUB_OUTPUT"; echo "label=Ferrite" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::warning title=No apt repository::APT_SIGNING_KEY is not set; see docs/UPDATES.md."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the packages of the two newest releases
+        if: steps.s.outputs.skip != 'true'
+        run: |
+          pkg="${{ steps.s.outputs.pkg }}"; prefix="${{ steps.s.outputs.prefix }}"
+          mkdir -p debs
+          tags=$(gh api "repos/${{ github.repository }}/releases?per_page=50" \
+            --jq "[.[] | select(.draft|not) | select(.prerelease|not) | select(.tag_name|startswith(\"$prefix\"))] | sort_by(.published_at) | reverse | .[0:2] | .[].tag_name")
+          echo "releases: $tags"
+          for tag in $tags; do
+            gh release download "$tag" --repo "${{ github.repository }}" --dir debs --pattern "${pkg}_*_amd64.deb" --pattern "${pkg}_*_arm64.deb" --skip-existing
+          done
+          ls -l debs
+          ls debs/*.deb >/dev/null
+
+      - name: Build and sign the repository
+        if: steps.s.outputs.skip != 'true'
+        run: |
+          command -v apt-ftparchive >/dev/null || sudo apt-get install -y --no-install-recommends apt-utils
+          scripts/build-apt-repo.sh debs repo "${{ steps.s.outputs.label }}"
+
+      - name: Check the repository with apt
+        if: steps.s.outputs.skip != 'true'
+        run: |
+          # apt itself must accept the signature and list the packages.
+          root="$(mktemp -d)"; mkdir -p "$root/etc/apt/sources.list.d" "$root/etc/apt/preferences.d" "$root/var/lib/apt/lists/partial" "$root/var/cache/apt/archives/partial" "$root/var/lib/dpkg"
+          touch "$root/var/lib/dpkg/status"
+          kr="$PWD/repo/$(echo "${{ steps.s.outputs.label }}" | tr '[:upper:]' '[:lower:]')-archive-keyring.gpg"
+          printf 'Types: deb\nURIs: file://%s/repo/\nSuites: ./\nSigned-By: %s\n' "$PWD" "$kr" > "$root/etc/apt/sources.list.d/t.sources"
+          opts=(-o Dir="$root" -o Dir::State::status="$root/var/lib/dpkg/status" -o Dir::Etc::sourcelist=/dev/null -o APT::Sandbox::User=root -o APT::Architecture=amd64 -o APT::Architectures::=amd64 -o APT::Architectures::=arm64)
+          apt-get "${opts[@]}" update 2>&1 | tee update.log
+          ! grep -qiE "^(W|E):" update.log
+          apt-cache "${opts[@]}" policy "${{ steps.s.outputs.pkg }}" "${{ steps.s.outputs.pkg }}:arm64"
+
+      - name: Publish to the apt release
+        if: steps.s.outputs.skip != 'true'
+        run: |
+          tag="apt-${{ steps.s.outputs.pkg }}"; repo="${{ github.repository }}"
+          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            printf 'Signed apt repository for %s (automatic updates). Not a download page: the files are\nused by apt. See docs/UPDATES.md in the repository.\n' "${{ steps.s.outputs.label }}" > apt-notes.md
+            gh release create "$tag" --repo "$repo" --prerelease --latest=false \
+              --title "${{ steps.s.outputs.label }} apt repository" --notes-file apt-notes.md
+          fi
+          cd repo
+          # Packages first, then the index, the signed Release last, so a client
+          # never sees an index that points at files not uploaded yet.
+          gh release upload "$tag" --repo "$repo" --clobber *.deb *-archive-keyring.gpg
+          gh release upload "$tag" --repo "$repo" --clobber Packages Packages.gz
+          gh release upload "$tag" --repo "$repo" --clobber Release Release.gpg InRelease
+          # Drop packages that are no longer in the index.
+          keep=" $(ls | tr '\n' ' ') "
+          for a in $(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name'); do
+            case "$keep" in *" $a "*) ;; *) echo "removing old $a"; gh release delete-asset "$tag" "$a" --repo "$repo" --yes ;; esac
+          done
+          echo "Published https://github.com/$repo/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"

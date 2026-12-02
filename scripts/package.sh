@@ -16,6 +16,12 @@
 # It installs next to Ferrite (own profile, app id and AppArmor profile) and
 # is not registered as a web browser.
 #
+# Automatic updates: with FERRITE_APT_KEYRING (public key of the apt repository,
+# binary keyring) and FERRITE_APT_URL (the flat repository's URL) set, the .deb
+# also installs the repository (/etc/apt/sources.list.d/<pkg>.sources), its key
+# and an unattended-upgrades rule, so apt keeps Ferrite up to date like Chrome's
+# .deb does. The release workflow sets both; local builds leave them out.
+#
 # Uses CEF_PATH like the other scripts (set it to a codec build to package
 # one; see docs/CODECS.md for the licensing of redistributing that).
 set -euo pipefail
@@ -111,6 +117,29 @@ if [ "$WANT_DEB" = 1 ]; then
   install -Dm644 "$DESKTOP" "$DEB/usr/share/applications/$PKG.desktop"
   install -Dm644 LICENSE "$DEB/usr/share/doc/$PKG/copyright"
   install_icons "$DEB"
+  APT_CONFFILES=""
+  if [ -n "${FERRITE_APT_KEYRING:-}" ] && [ -n "${FERRITE_APT_URL:-}" ]; then
+    [ -s "$FERRITE_APT_KEYRING" ] || { echo "error: FERRITE_APT_KEYRING $FERRITE_APT_KEYRING is empty" >&2; exit 1; }
+    KEYRING="/usr/share/keyrings/$PKG-archive-keyring.gpg"
+    install -Dm644 "$FERRITE_APT_KEYRING" "$DEB$KEYRING"
+    mkdir -p "$DEB/etc/apt/sources.list.d" "$DEB/etc/apt/apt.conf.d"
+    cat > "$DEB/etc/apt/sources.list.d/$PKG.sources" <<EOF
+# $NAME updates (installed by the $PKG package). Remove this file, or set
+# Enabled: no, to stop updates from this repository.
+Types: deb
+URIs: $FERRITE_APT_URL
+Suites: ./
+Signed-By: $KEYRING
+EOF
+    cat > "$DEB/etc/apt/apt.conf.d/52$PKG-unattended-upgrades" <<'EOF'
+// Let unattended-upgrades (on by default in Ubuntu) install Ferrite updates,
+// which include Chromium security fixes. Delete this file to update by hand.
+Unattended-Upgrade::Origins-Pattern { "origin=Ferrite"; };
+EOF
+    APT_CONFFILES="/etc/apt/sources.list.d/$PKG.sources
+/etc/apt/apt.conf.d/52$PKG-unattended-upgrades"
+    echo "Automatic updates from $FERRITE_APT_URL"
+  fi
   SIZE_KB="$(du -sk "$DEB" | cut -f1)"
   cat > "$DEB/DEBIAN/control" <<EOF
 Package: $PKG
@@ -124,7 +153,7 @@ Depends: libasound2t64 | libasound2, libatk-bridge2.0-0t64 | libatk-bridge2.0-0,
 Recommends: fonts-liberation
 ${PROVIDES}Description: $DESCRIPTION
 EOF
-  echo "/etc/apparmor.d/$PKG" > "$DEB/DEBIAN/conffiles"
+  { echo "/etc/apparmor.d/$PKG"; [ -z "$APT_CONFFILES" ] || echo "$APT_CONFFILES"; } > "$DEB/DEBIAN/conffiles"
   # The maintainer scripts below are Ferrite's; sed adapts them for the edition.
   cat > "$DEB/DEBIAN/postinst" <<'EOF'
 #!/bin/sh

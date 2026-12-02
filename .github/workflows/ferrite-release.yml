@@ -1,16 +1,20 @@
 name: ferrite-release
 
-# Builds Ferrite's Linux packages and publishes them as a GitHub release
-# tagged ferrite-v<version> (version from Cargo.toml). Run it by
-# pushing such a tag, or manually with publish=true (creates the tag on the
-# commit it runs on). A manual run with publish=false only uploads artifacts.
+# Builds Ferrite's Linux packages for amd64 and arm64 and publishes them as a
+# GitHub release tagged ferrite-v<version> (version from Cargo.toml). Run it by
+# pushing such a tag, manually with publish=true (creates the tag on the commit
+# it runs on), or from another workflow (ferrite-security-updates.yml). A manual
+# run with publish=false only uploads artifacts.
 #
 # edition=mcp builds Ferrite-mcp (the edition for AI clients, see
 # scripts/package.sh) and publishes it as ferrite-mcp-v<version>.
 #
-# arch=arm64 builds on GitHub's arm64 runner and adds the arm64 .deb to
-# the same release (checksums in SHA256SUMS-arm64). Run amd64 first: it
-# creates the release.
+# x86_64: .deb + AppImage, checksums in SHA256SUMS. arm64 (GitHub's arm64
+# runner): .deb, checksums in SHA256SUMS-arm64.
+#
+# Automatic updates: when the APT_SIGNING_KEY secret is set, the packages
+# install the apt repository that ferrite-apt.yml publishes after each release
+# (see docs/UPDATES.md).
 
 on:
   push:
@@ -29,10 +33,25 @@ on:
         options: [standard, mcp]
         default: standard
       arch:
-        description: "amd64 or arm64 (arm64 adds packages to the existing release)"
+        description: "Architectures to build"
         type: choice
-        options: [amd64, arm64]
-        default: amd64
+        options: [both, amd64, arm64]
+        default: both
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: true
+      edition:
+        type: string
+        default: standard
+      ref:
+        description: "Commit to build (default: the caller's)"
+        type: string
+        default: ""
+      arch:
+        type: string
+        default: both
 
 permissions:
   contents: write
@@ -43,11 +62,22 @@ env:
   EDITION: ${{ inputs.edition || (startsWith(github.ref_name, 'ferrite-mcp-v') && 'mcp') || 'standard' }}
 
 jobs:
-  release:
-    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: ${{ fromJSON(inputs.arch == 'amd64' && '["amd64"]' || inputs.arch == 'arm64' && '["arm64"]' || '["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 90
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
+      notes: ${{ steps.version.outputs.notes }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -73,12 +103,12 @@ jobs:
         run: |
           VERSION="$(awk -F'"' '/^\[workspace.package\]/ {p=1} p && /^version/ {print $2; exit}' Cargo.toml)"
           if [ "$EDITION" = mcp ]; then
-            TAG="ferrite-mcp-v${VERSION}"; NAME="Ferrite-mcp ${VERSION}"; NOTES=packaging/RELEASE_NOTES-mcp.md
+            TAG="ferrite-mcp-v${VERSION}"; NAME="Ferrite-mcp ${VERSION}"; NOTES=packaging/RELEASE_NOTES-mcp.md; PKG=ferrite-mcp
           else
-            TAG="ferrite-v${VERSION}"; NAME="Ferrite ferrite-v${VERSION}"; NOTES=packaging/RELEASE_NOTES.md
+            TAG="ferrite-v${VERSION}"; NAME="Ferrite ferrite-v${VERSION}"; NOTES=packaging/RELEASE_NOTES.md; PKG=ferrite
           fi
-          { echo "tag=$TAG"; echo "name=$NAME"; echo "notes=$NOTES"; } >> "$GITHUB_OUTPUT"
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "$TAG" ]; then
+          { echo "tag=$TAG"; echo "name=$NAME"; echo "notes=$NOTES"; echo "pkg=$PKG"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ -z "${{ inputs.ref }}" ] && [ "${GITHUB_REF_NAME}" != "$TAG" ]; then
             echo "tag ${GITHUB_REF_NAME} does not match version ${VERSION}"; exit 1
           fi
 
@@ -96,24 +126,64 @@ jobs:
             cargo test --release --workspace
           fi
 
-      - name: Package (.deb and AppImage)
+      - name: Apt repository key
+        # Public half of the apt signing key, built into the .deb together with
+        # the repository's address (scripts/package.sh). Skipped without the secret.
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::warning title=No automatic updates::APT_SIGNING_KEY is not set, so these packages do not install the apt repository (docs/UPDATES.md)."
+            exit 0
+          fi
+          export GNUPGHOME="$(mktemp -d /tmp/gpg.XXXXXX)"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+          gpg --batch --export > "$RUNNER_TEMP/apt-keyring.gpg"
+          test -s "$RUNNER_TEMP/apt-keyring.gpg"
+          gpgconf --kill all; rm -rf "$GNUPGHOME"
+          echo "FERRITE_APT_KEYRING=$RUNNER_TEMP/apt-keyring.gpg" >> "$GITHUB_ENV"
+          echo "FERRITE_APT_URL=https://github.com/${{ github.repository }}/releases/download/apt-${{ steps.version.outputs.pkg }}/" >> "$GITHUB_ENV"
+
+      - name: Package
         run: |
           export CEF_PATH=$HOME/.local/share/cef
-          if [ "$(dpkg --print-architecture)" = arm64 ]; then
+          if [ "${{ matrix.arch }}" = arm64 ]; then
             scripts/package.sh --deb-only && SUMS=SHA256SUMS-arm64
           else
             scripts/package.sh && SUMS=SHA256SUMS
           fi
           cd dist && sha256sum *.deb $(ls *.AppImage 2>/dev/null) > "$SUMS" && cat "$SUMS"
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-packages-${{ env.EDITION }}-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ferrite-packages-${{ env.EDITION }}-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/') || inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: ${{ steps.version.outputs.name }}
-          body_path: ${{ steps.version.outputs.notes }}
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ needs.build.outputs.sha }}
+          name: ${{ needs.build.outputs.name }}
+          body_path: ${{ needs.build.outputs.notes }}
           # Only Ferrite itself is the repository's "Latest" release.
           make_latest: ${{ env.EDITION == 'mcp' && 'false' || 'true' }}
           files: |
@@ -121,12 +191,9 @@ jobs:
             dist/*.AppImage
             dist/SHA256SUMS*
 
-      - name: Keep packages (manual runs)
-        if: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.publish }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ferrite-packages-${{ env.EDITION }}-${{ inputs.arch || 'amd64' }}
-          path: |
-            dist/*.deb
-            dist/*.AppImage
-            dist/SHA256SUMS*
+  apt:
+    needs: publish
+    uses: ./.github/workflows/ferrite-apt.yml
+    with:
+      edition: ${{ inputs.edition || (startsWith(github.ref_name, 'ferrite-mcp-v') && 'mcp') || 'standard' }}
+    secrets: inherit

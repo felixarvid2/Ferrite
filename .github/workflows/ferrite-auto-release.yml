@@ -1,0 +1,67 @@
+name: ferrite-auto-release
+
+# Publishes a security update once a person has merged its pull request
+# (prepared by ferrite-security-updates.yml on a security-update/<version>
+# branch): Ferrite for amd64 and arm64, then the Android APK and Ferrite-mcp.
+# Other pushes to main do nothing here; normal releases are still started by
+# hand (ferrite-release.yml, ferrite-android.yml). A manual run builds the same
+# chain without publishing anything (a test of the release path).
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ferrite-auto-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Merge commit ("Merge pull request #N from <owner>/security-update/X") or
+    # a squash merge ("Security update X (#N)").
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '/security-update/') ||
+      startsWith(github.event.head_commit.message, 'Security update ')
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ github.sha }}
+    steps:
+      - run: echo "Releasing security update from ${{ github.sha }}"
+
+  release:
+    needs: check
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ferrite-release.yml
+    with:
+      edition: standard
+      publish: ${{ github.event_name == 'push' }}
+      ref: ${{ needs.check.outputs.sha }}
+    secrets: inherit
+
+  android:
+    needs: [check, release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ferrite-android.yml
+    with:
+      publish: ${{ github.event_name == 'push' }}
+      ref: ${{ needs.check.outputs.sha }}
+    secrets: inherit
+
+  release-mcp:
+    needs: [check, release]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ferrite-release.yml
+    with:
+      edition: mcp
+      publish: ${{ github.event_name == 'push' }}
+      ref: ${{ needs.check.outputs.sha }}
+    secrets: inherit
