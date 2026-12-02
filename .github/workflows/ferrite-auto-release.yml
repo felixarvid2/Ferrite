@@ -4,14 +4,17 @@ name: ferrite-auto-release
 # (prepared by ferrite-security-updates.yml on a security-update/<version>
 # branch): Ferrite for amd64 and arm64, then the Android APK and Ferrite-mcp.
 # Other pushes to main do nothing here; normal releases are still started by
-# hand (ferrite-release.yml, ferrite-android.yml). A manual run builds the same
-# chain without publishing anything (a test of the release path).
+# hand (ferrite-release.yml, ferrite-android.yml). A manual run, or a pull
+# request that changes this file, builds the same chain without publishing
+# anything (a test of the release path).
 
 on:
   push:
     branches: [main]
     paths: [Cargo.toml]
   workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/ferrite-auto-release.yml"]
 
 permissions:
   contents: read
@@ -25,7 +28,7 @@ jobs:
     # Merge commit ("Merge pull request #N from <owner>/security-update/X") or
     # a squash merge ("Security update X (#N)").
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.event_name != 'push' ||
       contains(github.event.head_commit.message, '/security-update/') ||
       startsWith(github.event.head_commit.message, 'Security update ')
     runs-on: ubuntu-24.04

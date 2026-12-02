@@ -17,10 +17,17 @@ name: ferrite-security-updates
 #
 # Manual runs: dry_run=true does steps 1-2 only; force=true prepares a release
 # even without findings (e.g. to ship the apt repository for the first time).
+# A pull request that changes this workflow or its scripts runs it as
+# dry_run + force, to test it.
 
 on:
   schedule:
     - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  pull_request:
+    paths:
+      - ".github/workflows/ferrite-security-updates.yml"
+      - "scripts/security-update.sh"
+      - "scripts/ci-smoke.sh"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -41,6 +48,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run }}
+  FORCE: ${{ github.event_name == 'pull_request' || inputs.force }}
 
 jobs:
   update:
@@ -55,7 +64,7 @@ jobs:
       version: ${{ steps.update.outputs.version }}
     steps:
       - name: Only main may open a pull request
-        if: github.ref != 'refs/heads/main' && !inputs.dry_run
+        if: github.ref != 'refs/heads/main' && env.DRY_RUN != 'true'
         run: echo "Run with dry_run=true on other branches." && exit 1
 
       - uses: actions/checkout@v4
@@ -71,7 +80,7 @@ jobs:
       - name: Look for updates
         id: update
         run: |
-          scripts/security-update.sh ${{ inputs.force && '--force' || '' }}
+          scripts/security-update.sh $([ "$FORCE" = true ] && echo --force)
           cat security-update.md >> "$GITHUB_STEP_SUMMARY"
           mv security-update.md "$RUNNER_TEMP/security-update.md"
 
@@ -120,7 +129,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Pull request
-        if: steps.update.outputs.changed == 'true' && !inputs.dry_run
+        if: steps.update.outputs.changed == 'true' && env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.update.outputs.version }}
