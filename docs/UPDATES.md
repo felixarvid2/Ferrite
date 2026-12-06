@@ -4,8 +4,9 @@ How Ferrite gets security fixes to installed copies.
 
 ## Desktop (.deb): apt, like Chrome
 
-Since 0.5.1 the `ferrite` and `ferrite-mcp` packages install their own apt
-repository when they are built with the repository key (release builds are):
+The `ferrite` and `ferrite-mcp` packages install their own apt repository when
+they are built with the repository key (release builds are, once the secret
+`APT_SIGNING_KEY` exists; 0.5.1 was released without it):
 
 - `/etc/apt/sources.list.d/ferrite.sources` (or `ferrite-mcp.sources`): a flat
   repository kept as the assets of the GitHub release `apt-ferrite`
@@ -16,7 +17,7 @@ repository when they are built with the repository key (release builds are):
   unattended-upgrades (on by default in Ubuntu, runs daily) install updates
   from `origin=Ferrite`.
 
-So after installing a 0.5.1-or-newer `.deb` once, `apt upgrade` and Ubuntu's
+So after installing a `.deb` built with the key once, `apt upgrade` and Ubuntu's
 automatic updates keep Ferrite current. To update by hand only, delete the
 `52ferrite-unattended-upgrades` file; to stop updates, delete the `.sources`
 file (both are conffiles, dpkg keeps your change).

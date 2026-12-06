@@ -62,7 +62,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.local/share/cef
-          key: cef-${{ steps.cef.outputs.version }}
+          key: cef-${{ steps.cef.outputs.version }}-${{ hashFiles('scripts/cef-version.sh', 'scripts/setup-cef.sh') }}
 
       - uses: actions/cache@v4
         with:

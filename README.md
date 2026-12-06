@@ -11,7 +11,7 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
 
 ## Overview
 
-- Engine: Chromium 158.0.8127.89 via CEF 158.0.6, through the Rust bindings
+- Engine: Chromium 158.0.8127.108 via CEF 158.0.7, through the Rust bindings
   crate `cef` 158.0.0 (pinned exactly in `app/Cargo.toml`).
 - Browser state (history, bookmarks, permissions, downloads list) is stored in
   SQLite. Settings and session are JSON files.

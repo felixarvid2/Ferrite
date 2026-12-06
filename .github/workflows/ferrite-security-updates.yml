@@ -28,6 +28,7 @@ on:
       - ".github/workflows/ferrite-security-updates.yml"
       - "scripts/security-update.sh"
       - "scripts/ci-smoke.sh"
+      - "scripts/cef-version.sh"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -137,7 +138,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add -A app/Cargo.toml Cargo.toml Cargo.lock android/gradle.properties android/rust/Cargo.lock packaging/RELEASE_NOTES.md packaging/RELEASE_NOTES-mcp.md
+          git add -A app/Cargo.toml scripts/cef-version.sh Cargo.toml Cargo.lock android/gradle.properties android/rust/Cargo.lock packaging/RELEASE_NOTES.md packaging/RELEASE_NOTES-mcp.md
           git commit -q -m "Security update $VERSION" -m "Prepared by ferrite-security-updates: newer Chromium and/or crates with RustSec fixes."
           git push -f origin "$branch"
           {
