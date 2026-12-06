@@ -32,6 +32,9 @@ cp ui/fonts/OFL.txt "$OUT/LICENSE-IBM-Plex-OFL.txt"
 mkdir -p "$OUT/adblock" && cp resources/adblock/ubo-scriptlets.json resources/adblock/LICENSE-uBlock-Origin.txt resources/adblock/README.md "$OUT/adblock/"
 # Debug symbols make libcef.so ~1.4 GB; stripped it is ~265 MB.
 strip --strip-debug "$OUT/ferrite" "$OUT/ferrite-mcp" "$OUT/libcef.so" 2>/dev/null || true
+# The bundled Chromium must be the one this version of Ferrite ships (not, e.g.,
+# an older CEF left in a cache). FERRITE_ANY_CEF=1 skips this for own builds.
+[ "${FERRITE_ANY_CEF:-}" = 1 ] || scripts/cef-version.sh --check "$CEF_PATH" "$OUT/libcef.so"
 cat <<MSG
 Bundle ready in $OUT ($(du -sh "$OUT" | cut -f1)).
 

@@ -47,6 +47,29 @@ echo "Installing CEF for cef crate $VERSION into $CEF_PATH"
 if ! command -v export-cef-dir >/dev/null || ! cargo install --list | grep -q "^export-cef-dir v${VERSION}[+:]"; then
   cargo install --locked --force export-cef-dir --version "$VERSION"
 fi
-export-cef-dir --force "$CEF_PATH"
+CRATE_CEF="$("$ROOT/scripts/cef-version.sh" --crate)"
+WANT="$("$ROOT/scripts/cef-version.sh")"
+if [ "$WANT" = "$CRATE_CEF" ]; then
+  export-cef-dir --force "$CEF_PATH"
+  rm -f "$CEF_PATH/archive.real.json"
+else
+  # A newer CEF of the same branch than the crate was made from (a Chromium
+  # security release cef-rs has not published yet; see scripts/cef-version.sh).
+  echo "Using CEF $WANT instead of the crate's $CRATE_CEF (same API)"
+  export-cef-dir --force --version "${WANT%%+*}" "$CEF_PATH"
+  rm -f "$CEF_PATH/archive.real.json"
+  sha="$("$ROOT/scripts/cef-version.sh" --include-sha "$CEF_PATH")"
+  if [ "$sha" != "$("$ROOT/scripts/cef-version.sh" --override-sha)" ]; then
+    echo "CEF $WANT has different headers than the cef crate's CEF $CRATE_CEF (API changed):" >&2
+    echo "refusing to build against it. Remove OVERRIDE in scripts/cef-version.sh." >&2
+    rm -rf "$CEF_PATH"; exit 1
+  fi
+  # cef-dll-sys refuses a CEF newer than its own (archive.json); it is the same
+  # API, so label the directory with the crate's version and keep the real file.
+  mv "$CEF_PATH/archive.json" "$CEF_PATH/archive.real.json"
+  printf '{\n  "type": "minimal",\n  "name": "cef_binary_%s+ferrite-override-%s.tar.bz2",\n  "sha1": ""\n}\n' \
+    "$CRATE_CEF" "${WANT//+/-}" > "$CEF_PATH/archive.json"
+fi
+"$ROOT/scripts/cef-version.sh" --check "$CEF_PATH"
 echo
 echo "Done. Build with:  CEF_PATH=$CEF_PATH cargo build --release"

@@ -2,7 +2,7 @@
 
 Ferrite is an early-stage browser. This page lists what has been checked, what
 has not, and what is missing. It was last updated for the Chromium 158 build
-(CEF 158.0.6, `cef` 158.0.0).
+(CEF 158.0.7, `cef` 158.0.0, see `docs/ENGINE_UPDATES.md`).
 
 Test environment for the "verified" list: Ubuntu 24.04 container, Xvfb with
 openbox, no GPU, run as root with `--no-sandbox`. Input was sent with real X

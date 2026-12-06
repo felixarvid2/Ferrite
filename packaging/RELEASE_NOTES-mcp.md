@@ -1,5 +1,9 @@
 Ferrite-mcp is the edition of Ferrite meant to be driven by AI clients over
-MCP (Model Context Protocol). Linux x86_64 and arm64. Chromium 158 (CEF 158.0.6).
+MCP (Model Context Protocol). Linux x86_64 and arm64. Chromium 158 (CEF 158.0.7,
+Chromium 158.0.8127.108).
+
+New in 0.5.1: Chromium 158.0.8127.108, Google's security release of
+1 December 2026 (CEF 158.0.7, the same API as the cef crate's CEF 158.0.6).
 
 New in 0.5.0: Chromium 156 -> 158 with its security fixes, the `url` and
 `cookie` crate fixes, and arm64 packages.

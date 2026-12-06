@@ -8,12 +8,43 @@ Ferrite's engine consists of two parts that must match:
 
 Versions of the `cef` crate have the form `<cef major>.<minor>.<patch>+<cef build>`,
 for example `156.4.0+156.0.26`. The part after `+` is the CEF build. The current
-pin is `cef = { version = "=158.0.0" }`, which uses CEF 158.0.6 and Chromium
-158.0.8127.89 (updated from 156.4.0 without code changes).
+pin is `cef = { version = "=158.0.0" }`, made for CEF 158.0.6. Ferrite ships
+CEF 158.0.7 (Chromium 158.0.8127.108) with it, see "A newer CEF before its crate"
+below.
 
 ## When to update
 
 Chromium security fixes arrive every one to four weeks. Update at least monthly.
+
+## A newer CEF before its crate
+
+cef-rs publishes a new crate some days after CEF ships a Chromium security
+release. Within one CEF branch (the same major, e.g. 158.0.6 -> 158.0.7) the C API
+usually stays the same, and then the crate's bindings fit the newer `libcef.so`.
+`scripts/cef-version.sh` can name such a build (`OVERRIDE`) so it ships right
+away:
+
+1. Download it and the crate's own CEF, and compare the headers:
+
+   ```sh
+   export-cef-dir --version 158.0.7 /tmp/cef-new
+   export-cef-dir --version 158.0.6 /tmp/cef-old     # the crate's CEF
+   scripts/cef-version.sh --include-sha /tmp/cef-new
+   scripts/cef-version.sh --include-sha /tmp/cef-old
+   ```
+
+   Only if the two hashes are equal (the headers differ only in version strings)
+   set `OVERRIDE` to the full CEF version from `archive.json`
+   (`158.0.7+g8900448+chromium-158.0.8127.108`) and `INCLUDE_SHA` to the hash.
+   Different hashes mean a changed API: wait for the crate.
+2. `scripts/setup-cef.sh` then installs that build, refuses it if its headers do
+   not hash to `INCLUDE_SHA`, and labels the directory with the crate's version
+   (cef-dll-sys refuses a newer `archive.json`; the real one is kept as
+   `archive.real.json`). `scripts/bundle.sh` refuses to bundle any other
+   Chromium than the expected one (for example an old one from a cache).
+3. The override counts only while it is newer than the crate's CEF. When a crate
+   with that CEF or newer is pinned, it is ignored, and
+   `scripts/security-update.sh` removes it.
 
 ## Procedure
 

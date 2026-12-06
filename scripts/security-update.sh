@@ -13,6 +13,7 @@
 # set, and a Markdown summary to security-update.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case "${1:-}" in ""|--force) ;; *) sed -n "2,14p" "$0" | sed "s/^# \{0,1\}//"; exit 2;; esac
 FORCE=0; [ "${1:-}" = --force ] && FORCE=1
 command -v cargo-audit >/dev/null || { echo "cargo-audit missing (cargo install cargo-audit)" >&2; exit 2; }
 command -v jq >/dev/null || { echo "jq missing" >&2; exit 2; }
@@ -31,6 +32,13 @@ if [ -n "$latest" ] && [ "$latest" != "$pin" ] && [ "$newer" = "$latest" ]; then
   echo "cef $pin -> $latest"
 else
   echo "cef $pin is the newest ($latest)"
+fi
+# A newer CEF binary used ahead of its crate (OVERRIDE in scripts/cef-version.sh)
+# is obsolete once the crate has caught up: drop it.
+if grep -q '^OVERRIDE="[^"]' scripts/cef-version.sh && \
+   [ "$(scripts/cef-version.sh 2>/dev/null)" = "$(scripts/cef-version.sh --crate)" ]; then
+  sed -i 's/^OVERRIDE=.*/OVERRIDE=""/; s/^INCLUDE_SHA=.*/INCLUDE_SHA=""/' scripts/cef-version.sh
+  echo "removed the CEF override (the cef crate has caught up)"
 fi
 
 # ---- RustSec advisories ------------------------------------------------------

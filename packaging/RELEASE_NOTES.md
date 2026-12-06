@@ -1,5 +1,17 @@
 Ferrite is a desktop web browser written in Rust on Chromium (CEF 158,
-Chromium 158.0.8127.89). Linux x86_64 and arm64, plus an Android APK.
+Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
+
+## New in 0.5.1 (security update)
+
+- Chromium 158.0.8127.89 -> 158.0.8127.108 (CEF 158.0.7): Google's security
+  release of 1 December 2026. The cef crate does not have it yet; Ferrite
+  uses the newer CEF build of the same branch, whose API is identical.
+- Android: the `url` crate in the ad blocker (RUSTSEC-2026-0592), which 0.5.0
+  still had there.
+- Automatic updates are prepared (apt repository, weekly security updates,
+  `docs/UPDATES.md`) but not active in this release: its .deb does not add the
+  apt repository yet, and the APK is again signed with a throw-away key
+  (uninstall 0.5.0 before installing it).
 
 ## New in 0.5.0
 
@@ -50,7 +62,7 @@ Chromium 158.0.8127.89). Linux x86_64 and arm64, plus an Android APK.
 ## Known limitations
 
 - No H.264/AAC in this build (standard CEF). YouTube plays (VP9/AV1). The
-  prebuilt codec CEF is still 156, so there is no H.264 build of 0.5.0 yet
+  prebuilt codec CEF is still 156, so there is no H.264 build of 0.5.x yet
   (see `docs/CODECS.md`).
 - YouTube ad blocking and Proton Pass were tested against local mock pages,
   not against the real services.
