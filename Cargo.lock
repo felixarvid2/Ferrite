@@ -204,9 +204,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "158.0.0+158.0.6"
+version = "158.1.0+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "641d21feb20ed187b127c2ec63a3448acc8c70e45368ffcc69b34a7b6c029f86"
+checksum = "a3b51d945d25a84637b352200f9f328059f8567f39911f650738b62958415ecb"
 dependencies = [
  "cef-dll-sys",
  "libloading",
@@ -216,9 +216,9 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "158.0.0+158.0.6"
+version = "158.1.0+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06c4e45ae58fd251e0e9722b5f495f536adf77811ecb81ce5fabdb65ab68b43c"
+checksum = "e96183c69b273e0ac70c5db529f1933ff97d79cfffea71248859f0dab8f46662"
 dependencies = [
  "anyhow",
  "cc",
@@ -525,7 +525,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "arboard",
@@ -544,7 +544,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "adblock",
  "anyhow",
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "ferrite-mcp"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "dirs",
  "serde_json",
@@ -1618,9 +1618,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

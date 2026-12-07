@@ -1,6 +1,14 @@
 Ferrite is a desktop web browser written in Rust on Chromium (CEF 158,
 Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 
+<!-- security-update -->
+## Security update 0.5.2
+
+- Chromium engine: `cef` 158.0.0 → 158.1.0 (CEF 158.0.7).
+- Desktop: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
+- Android: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
+<!-- /security-update -->
+
 ## New in 0.5.1 (security update)
 
 - Chromium 158.0.8127.89 -> 158.0.8127.108 (CEF 158.0.7): Google's security

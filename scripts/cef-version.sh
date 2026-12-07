@@ -19,9 +19,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-OVERRIDE="158.0.7+g8900448+chromium-158.0.8127.108"
+OVERRIDE=""
 # include_sha of the crate's CEF headers (158.0.6), see include_sha below.
-INCLUDE_SHA="c99c6164ecdf26834e76d50fc27dfef04bf47e483b057024868e3f6568b9f1e0"
+INCLUDE_SHA=""
 
 crate_version() { # 158.0.0+158.0.6 -> 158.0.6
   awk '/^name = "cef-dll-sys"$/ {getline; gsub(/"/, "", $3); print $3; exit}' "$ROOT/Cargo.lock" | sed 's/^[^+]*+//'
