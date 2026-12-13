@@ -1,0 +1,100 @@
+name: lodestone-alpha
+
+# Ferrite Lodestone alpha (lodestone-alpha/README.md): Lodestone's lode-shell at
+# the commit in lodestone-alpha/LODESTONE_REV, bundled as a separate experimental
+# download for Linux x86_64. It is not Ferrite: no CEF, no sandbox, no JavaScript.
+#
+# Pull requests that change it build and smoke-test the bundle. A manual run does
+# the same and uploads it as an artifact; with publish=true it also creates the
+# prerelease lodestone-alpha-v<VERSION>. That tag matches neither ferrite-v* nor
+# ferrite-mcp-v*, so Ferrite's release, apt and update-check paths ignore it.
+
+on:
+  pull_request:
+    paths: ["lodestone-alpha/**", ".github/workflows/lodestone-alpha.yml"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the prerelease lodestone-alpha-v<VERSION>"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lodestone-alpha-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the pinned Lodestone commit
+        id: pin
+        run: |
+          rev=$(cat lodestone-alpha/LODESTONE_REV)
+          echo "$rev" | grep -Eqx '[0-9a-f]{40}' || { echo "LODESTONE_REV must be a full commit id" >&2; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: felixarvid2/Lodestone
+          ref: ${{ steps.pin.outputs.rev }}
+          path: lodestone-src
+          persist-credentials: false
+      - name: Install the toolchain from Lodestone's rust-toolchain.toml
+        working-directory: lodestone-src
+        run: rustup show
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lodestone-src/target
+          key: lodestone-alpha-${{ runner.os }}-${{ steps.pin.outputs.rev }}
+      - name: Build the bundle
+        run: lodestone-alpha/build.sh lodestone-src dist
+      - name: Smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0
+          lodestone-alpha/smoke-test.sh dist/ferrite-lodestone-alpha-*-linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-lodestone-alpha
+          path: |
+            dist/*.tar.gz
+            dist/*.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ferrite-lodestone-alpha
+          path: dist
+      - name: Create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat lodestone-alpha/VERSION)
+          gh release create "lodestone-alpha-v$version" dist/* \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --prerelease --latest=false \
+            --title "Ferrite Lodestone alpha $version" \
+            --notes-file lodestone-alpha/RELEASE_NOTES.md

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Ferrite Lodestone alpha: opens one page with the Lodestone engine in a window.
+# Network on (TLS certificates verified), cookies in memory for this run only,
+# JavaScript off: Lodestone's window host cannot run scripts at all.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+case "${1-}" in
+  "" | -*)
+    echo "usage: ferrite-lodestone-alpha <https://URL | FILE.html>" >&2
+    exit 2
+    ;;
+esac
+[ $# -eq 1 ] || { echo "ferrite-lodestone-alpha opens one page" >&2; exit 2; }
+exec "$here/lib/lode-shell" --window --allow-network --cookies "$1"
