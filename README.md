@@ -107,6 +107,14 @@ released as `ferrite-mcp-v<version>`). It is meant to be used only by AI clients
 same ad blocking (adblock-rust, EasyList/EasyPrivacy, uBlock Origin scriptlets), tabs, bookmarks, history
 and downloads. One APK, no Proton Pass, no extensions. CI: `.github/workflows/ferrite-android.yml`.
 
+## Lodestone alpha
+
+[lodestone-alpha/](lodestone-alpha/README.md) is a separate, experimental download that shows pages
+with [Lodestone](https://github.com/felixarvid2/Lodestone), an independent engine in Rust, instead of
+Chromium: one page per window, no JavaScript, no sandbox. It is released as the prerelease
+`lodestone-alpha-v<version>` and is not part of Ferrite's packages or updates; Ferrite keeps CEF.
+CI: `.github/workflows/lodestone-alpha.yml`.
+
 ## Status
 
 See [docs/STATUS.md](docs/STATUS.md) for verified features, untested areas,
@@ -293,6 +301,7 @@ mcp/                  ferrite-mcp: MCP bridge binary (stdio) and the protocol/po
 ui/                   browser UI: chrome.html/css/js, settings, history,
                       bookmarks, downloads, newtab, about pages
 scripts/              setup-cef.sh, run.sh, bundle.sh
+lodestone-alpha/      the separate Lodestone alpha download (build, launcher, smoke test)
 docs/                 ARCHITECTURE.md, STATUS.md, ENGINE_UPDATES.md, NOTES-plume.md
 ```
 
