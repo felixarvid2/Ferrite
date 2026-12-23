@@ -122,7 +122,7 @@ Emulator test: `./gradlew connectedDebugAndroidTest` (needs a device/emulator).
 
 `.github/workflows/ferrite-android.yml` runs on pushes and pull requests touching `android/**`,
 `resources/adblock/**` or the workflow: Rust fmt/clippy/tests, the NDK build, Kotlin unit tests, the
-release APK, and an emulator smoke test (API 34, x86_64). **It publishes only** when started manually
+release APK, and an emulator smoke test (API 34, x86_64, the image without Google Play services). **It publishes only** when started manually
 (Actions > ferrite-android > Run workflow) with `publish` ticked: it creates the GitHub release
 `ferrite-v<ferriteVersion>` (version in `gradle.properties`, kept equal to the desktop version; the APK is added to the existing desktop release, which is created if missing) with `Ferrite-<version>.apk`, `Ferrite-<version>.apk.sha256`
 and the notes from `RELEASE_NOTES.md`. Bump `ferriteVersion` and edit `RELEASE_NOTES.md` first; the version
