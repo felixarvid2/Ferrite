@@ -115,7 +115,17 @@ class MediaPlaybackTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val scenario = ActivityScenario.launch<BrowserActivity>(intent)
         waitFor(scenario, "page load") { it.current?.webView?.title == "media" && it.current?.loading == false }
-        scenario.onActivity { it.current!!.webView!!.settings.mediaPlaybackRequiresUserGesture = false }
+        // Autoplay without a tap: the setting applies to pages loaded after it is changed.
+        eval(scenario, "window.__beforeReload = true")
+        scenario.onActivity {
+            it.current!!.webView!!.settings.mediaPlaybackRequiresUserGesture = false
+            it.current!!.webView!!.reload()
+        }
+        val end = System.currentTimeMillis() + 30_000
+        while (eval(scenario, "!window.__beforeReload && document.readyState === 'complete'") != "true") {
+            if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for the reload")
+            Thread.sleep(200)
+        }
         eval(scenario, "window.__played = 'pending'; document.querySelector('video').play().then(() => { window.__played = 'ok'; }, e => { window.__played = String(e); })")
         try {
             waitFor(scenario, "the page to report playback") { it.current!!.media.let { m -> m.playing && m.audible && m.video } }
