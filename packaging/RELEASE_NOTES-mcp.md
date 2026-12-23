@@ -3,12 +3,16 @@ MCP (Model Context Protocol). Linux x86_64 and arm64. Chromium 158 (CEF 158.0.7,
 Chromium 158.0.8127.108).
 
 <!-- security-update -->
-## Security update 0.5.2
+<!-- /security-update -->
+
+New in 0.6.0: a fullscreen video can be zoomed with Ctrl + mouse wheel or a
+touchpad pinch; the zoom is kept for the site.
+
+New in 0.5.2 (security update):
 
 - Chromium engine: `cef` 158.0.0 → 158.1.1 (CEF 158.0.7).
 - Desktop: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
 - Android: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
-<!-- /security-update -->
 
 New in 0.5.1: Chromium 158.0.8127.108, Google's security release of
 1 December 2026 (CEF 158.0.7, the same API as the cef crate's CEF 158.0.6).

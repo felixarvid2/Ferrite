@@ -40,6 +40,18 @@ object UpdateChecker {
         return best
     }
 
+    /** At most [max] bytes of [input] (InputStream.readNBytes needs Android 13). */
+    fun readAtMost(input: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (out.size() < max) {
+            val n = input.read(buf, 0, minOf(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     /** Network call; run off the UI thread. */
     fun fetch(repo: String, current: String): Release? {
         val c = URL("https://api.github.com/repos/$repo/releases?per_page=20").openConnection() as HttpURLConnection
@@ -49,7 +61,7 @@ object UpdateChecker {
             c.setRequestProperty("User-Agent", "Ferrite-Android/$current")
             c.setRequestProperty("Accept", "application/vnd.github+json")
             if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-            val body = c.inputStream.use { it.readNBytes(MAX_BODY) }
+            val body = c.inputStream.use { readAtMost(it, MAX_BODY) }
             return newest(String(body, Charsets.UTF_8), current)
         } finally {
             c.disconnect()

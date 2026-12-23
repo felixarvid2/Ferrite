@@ -2,6 +2,7 @@ package se.ferrite.browser
 
 import android.graphics.Bitmap
 import android.webkit.WebView
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ScriptHandler
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +29,10 @@ class Tab(val id: Long, var url: String = "", var title: String = "") {
 
     var scriptHandler: ScriptHandler? = null
     var scriptKey: String? = null
+
+    /** Media playing in the page (assets/media-bridge.js) and the frame that plays it. */
+    var media: MediaState = MediaState.IDLE
+    var mediaFrame: JavaScriptReplyProxy? = null
 
     /** A page was loaded (or is being restored); otherwise the native new-tab page shows. */
     var hasPage = false

@@ -3,17 +3,25 @@ package se.ferrite.browser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -46,12 +54,22 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import se.ferrite.browser.adblock.AdBlocker
 
-class BrowserActivity : AppCompatActivity() {
+class BrowserActivity : AppCompatActivity(), MediaService.Controls {
+    companion object {
+        private const val MEDIA_OBJECT = "ferriteMedia"
+        private const val ACTION_PIP = "se.ferrite.browser.PIP"
+        private const val PIP_CMD = "cmd"
+        private const val SEEK = 10
+    }
+
     val settings: Settings get() = app.settings
     val db: Db get() = app.db
 
@@ -82,6 +100,19 @@ class BrowserActivity : AppCompatActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingDownload: (() -> Unit)? = null
     private var permissionCallback: ((Map<String, Boolean>) -> Unit)? = null
+    private var inPip = false
+    private val pipHidden = mutableListOf<View>()
+    private val hasPip by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.getStringExtra(PIP_CMD)) {
+                "play" -> mediaCommand("play")
+                "pause" -> mediaCommand("pause")
+                "back" -> mediaCommand("seek", -SEEK)
+                "forward" -> mediaCommand("seek", SEEK)
+            }
+        }
+    }
 
     private val fileLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val cb = fileCallback ?: return@registerForActivityResult
@@ -141,6 +172,10 @@ class BrowserActivity : AppCompatActivity() {
         })
 
         AdBlocker.onChange = { ui.post { current?.let { t -> if (t.webView != null) DocumentStart.prepare(t, t.topUrl, settings) } } }
+        MediaService.controls = this
+        app.onBackground = backgroundHook
+        app.onForeground = foregroundHook
+        ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         restoreSession()
         handleIntent(intent, startup = true)
@@ -162,13 +197,23 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        current?.webView?.onPause()
+        // A page playing something you can hear keeps running for picture-in-picture and background
+        // play (see onAppBackground, which pauses it if background play is off).
+        val t = current
+        val keep = t != null && (isInPictureInPictureMode || (settings.backgroundPlay && t.media.background))
+        if (!keep) t?.webView?.onPause()
         saveSession()
         super.onPause()
     }
 
     override fun onDestroy() {
         AdBlocker.onChange = null
+        if (MediaService.controls === this) MediaService.controls = null
+        // Another instance may already have taken over (a new one is created before this one is gone).
+        if (app.onBackground === backgroundHook) app.onBackground = null
+        if (app.onForeground === foregroundHook) app.onForeground = null
+        MediaService.stop(this)
+        unregisterReceiver(pipReceiver)
         saveSession()
         for (t in tabs) destroyWebView(t)
         super.onDestroy()
@@ -222,6 +267,7 @@ class BrowserActivity : AppCompatActivity() {
             if (it.webView?.parent === content) content.removeView(it.webView)
         }
         current = tab
+        updatePip()
         content.removeAllViews()
         findBar.visibility = View.GONE
         if (tab.isBlank) {
@@ -261,6 +307,8 @@ class BrowserActivity : AppCompatActivity() {
         tab.webView = null
         tab.scriptHandler = null
         tab.scriptKey = null
+        tab.media = MediaState.IDLE
+        tab.mediaFrame = null
         (wv.parent as? ViewGroup)?.removeView(wv)
         wv.stopLoading()
         wv.destroy()
@@ -281,7 +329,8 @@ class BrowserActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     fun ensureWebView(tab: Tab): WebView {
         tab.webView?.let { return it }
-        val wv = WebView(this)
+        val wv = FerriteWebView(this)
+        wv.keepVisible = { tab === current && settings.backgroundPlay && tab.media.background }
         tab.webView = wv
         wv.settings.apply {
             javaScriptEnabled = true
@@ -321,6 +370,7 @@ class BrowserActivity : AppCompatActivity() {
             findCount.text = if (findInput.text.isEmpty()) "" else "${if (count == 0) 0 else active + 1}/$count"
         }
         wv.setOnLongClickListener { onLongPress(wv) }
+        setUpMedia(tab, wv)
         if (tab.url.isNotEmpty() && Urls.isAllowedTopLevel(tab.url)) {
             tab.topUrl = tab.url
             DocumentStart.prepare(tab, tab.url, settings)
@@ -466,6 +516,7 @@ class BrowserActivity : AppCompatActivity() {
         if (update != null) m.add(0, 100, 0, "Update available: ${update.first}")
         m.add(0, 1, 1, "Share").isEnabled = web
         m.add(0, 2, 2, "Find in page").isEnabled = web
+        if (hasPip && tab != null && tab.media.playing && tab.media.video) m.add(0, 9, 2, "Picture-in-picture")
         m.add(0, 3, 3, "Desktop site").apply { isCheckable = true; isChecked = tab?.desktop == true }
         m.add(0, 4, 4, if (tab != null && db.isBookmarked(tab.url)) "Remove bookmark" else "Add bookmark").isEnabled = web
         m.add(0, 5, 5, "Bookmarks")
@@ -486,6 +537,7 @@ class BrowserActivity : AppCompatActivity() {
                 6 -> libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.HISTORY))
                 7 -> startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                 8 -> startActivity(Intent(this, SettingsActivity::class.java))
+                9 -> enterPip()
             }
             true
         }
@@ -565,6 +617,7 @@ class BrowserActivity : AppCompatActivity() {
     // --- UI state (UI thread) ---
 
     fun tabChanged(tab: Tab) {
+        if (tab === current && MediaService.running) updateMediaNotification(tab)
         if (tab === current) updateUi()
     }
 
@@ -679,6 +732,184 @@ class BrowserActivity : AppCompatActivity() {
         main.visibility = View.VISIBLE
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.getInsetsController(window, root).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    // --- media: background play, its notification, picture-in-picture ---
+
+    /** assets/media-bridge.js and the video zoom (resources/media/video-zoom.js), in every frame. */
+    private val mediaScript: String by lazy {
+        listOf("media-bridge.js", "video-zoom.js").joinToString("\n") { name ->
+            assets.open(name).bufferedReader().use { it.readText() }
+        }
+    }
+
+    private fun setUpMedia(tab: Tab, wv: WebView) {
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                WebViewCompat.addWebMessageListener(wv, MEDIA_OBJECT, setOf("*")) { _, message, _, _, frame ->
+                    onMediaMessage(tab, message.data, frame)
+                }
+            }
+            if (DocumentStart.supported) WebViewCompat.addDocumentStartJavaScript(wv, mediaScript, setOf("*"))
+        } catch (e: Exception) {
+            Log.w("Media", "media script not registered", e)
+        }
+    }
+
+    /** A message from a frame's media-bridge.js. Page content: only a parsed state is used. */
+    private fun onMediaMessage(tab: Tab, data: String?, frame: JavaScriptReplyProxy) {
+        val (state, hello) = MediaState.parse(data) ?: return
+        if (hello) {
+            send(frame, MediaState.command("config", mapOf("background" to settings.backgroundPlay)))
+            return
+        }
+        // The frame that plays last is the one the controls act on.
+        if (!state.playing && tab.mediaFrame != null && frame !== tab.mediaFrame) return
+        tab.media = state
+        tab.mediaFrame = frame
+        mediaChanged(tab)
+    }
+
+    /** The page of [tab] started or stopped playing, or a new page started. */
+    fun mediaChanged(tab: Tab) {
+        if (tab !== current) return
+        updatePip()
+        if (MediaService.running) updateMediaNotification(tab)
+        if (inPip) tab.mediaFrame?.let { send(it, MediaState.command("pip", mapOf("on" to true))) }
+        if (tab.media.background && settings.backgroundPlay) askNotificationsOnce()
+    }
+
+    private fun send(frame: JavaScriptReplyProxy, message: String) {
+        try {
+            frame.postMessage(message)
+        } catch (_: Exception) {
+            // The frame is gone.
+        }
+    }
+
+    override fun mediaCommand(cmd: String, seekBy: Int) {
+        val frame = current?.mediaFrame ?: return
+        send(frame, if (cmd == "seek") MediaState.command(cmd, mapOf("by" to seekBy)) else MediaState.command(cmd))
+    }
+
+    override fun mediaClosed() {
+        mediaCommand("pause")
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) current?.webView?.onPause()
+    }
+
+    private val backgroundHook: () -> Unit = { onAppBackground() }
+    private val foregroundHook: () -> Unit = { MediaService.stop(this) }
+
+    /** No activity of Ferrite is visible any more: keep playing with a notification, or pause. */
+    private fun onAppBackground() {
+        val t = current
+        Log.i("Media", "app in background: pip=$inPip media=${t?.media} backgroundPlay=${settings.backgroundPlay}")
+        if (inPip || t == null) return
+        if (!t.media.background) return
+        if (settings.backgroundPlay) {
+            MediaService.start(this, t.displayTitle, site(t), t.favicon, playing = true)
+        } else {
+            mediaCommand("pause")
+            t.webView?.onPause()
+        }
+    }
+
+    private fun updateMediaNotification(tab: Tab) {
+        MediaService.instance?.update(tab.displayTitle, site(tab), tab.favicon, tab.media.playing)
+    }
+
+    private fun site(tab: Tab): String = Uri.parse(tab.url).host?.removePrefix("www.").orEmpty()
+
+    /** Android 13+: background play shows its controls in a notification, which needs permission. */
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || settings.askedNotifications) return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        settings.askedNotifications = true
+        androidPermissions(listOf(Manifest.permission.POST_NOTIFICATIONS)) { }
+    }
+
+    private fun pipWanted(t: Tab? = current) = hasPip && settings.pictureInPicture && t != null && t.media.pip
+
+    private fun pipParams(t: Tab?): PictureInPictureParams {
+        val m = t?.media ?: MediaState.IDLE
+        val (w, h) = MediaState.pipRatio(m.width, m.height)
+        val b = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(w, h))
+            .setActions(pipActions(m.playing))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            b.setAutoEnterEnabled(pipWanted(t)).setSeamlessResizeEnabled(false)
+        }
+        return b.build()
+    }
+
+    private fun pipActions(playing: Boolean): List<RemoteAction> {
+        fun action(icon: Int, label: String, cmd: String, code: Int) = RemoteAction(
+            Icon.createWithResource(this, icon),
+            label,
+            label,
+            PendingIntent.getBroadcast(
+                this,
+                code,
+                Intent(ACTION_PIP).setPackage(packageName).putExtra(PIP_CMD, cmd),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+        return listOf(
+            action(android.R.drawable.ic_media_rew, "Back 10 seconds", "back", 1),
+            if (playing) action(android.R.drawable.ic_media_pause, "Pause", "pause", 2)
+            else action(android.R.drawable.ic_media_play, "Play", "play", 3),
+            action(android.R.drawable.ic_media_ff, "Forward 10 seconds", "forward", 4),
+        )
+    }
+
+    /** Android 12+ enters picture-in-picture by itself on leaving (auto-enter) while a video plays. */
+    private fun updatePip() {
+        if (!hasPip) return
+        try {
+            setPictureInPictureParams(pipParams(current))
+        } catch (e: Exception) {
+            Log.w("Media", "picture-in-picture params", e)
+        }
+    }
+
+    internal fun enterPip() {
+        if (!hasPip) return
+        try {
+            enterPictureInPictureMode(pipParams(current))
+        } catch (e: Exception) {
+            toast("Picture-in-picture is not available")
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipWanted()) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        // Only the video in the small window: no toolbars, and the page shows nothing but the video.
+        if (inPip) {
+            val g = main as ViewGroup
+            for (i in 0 until g.childCount) {
+                val v = g.getChildAt(i)
+                if (v !== refresh && v.visibility == View.VISIBLE) {
+                    v.visibility = View.GONE
+                    pipHidden.add(v)
+                }
+            }
+        } else {
+            pipHidden.forEach { it.visibility = View.VISIBLE }
+            pipHidden.clear()
+        }
+        current?.mediaFrame?.let { send(it, MediaState.command("pip", mapOf("on" to inPip))) }
+        if (!inPip && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            // The small window was closed (not expanded): stop playing.
+            mediaCommand("pause")
+            MediaService.stop(this)
+            current?.webView?.onPause()
+        }
     }
 
     // --- site permissions (camera, microphone, location) ---

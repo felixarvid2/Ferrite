@@ -64,6 +64,9 @@ class TabClient(private val a: BrowserActivity, private val tab: Tab) : WebViewC
             tab.hasPage = true
             tab.blocked.set(0)
             DocumentStart.prepare(tab, url, a.settings)
+            tab.media = MediaState.IDLE
+            tab.mediaFrame = null
+            a.mediaChanged(tab)
         }
         a.tabChanged(tab)
     }

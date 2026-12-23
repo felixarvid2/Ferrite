@@ -57,6 +57,8 @@ android {
         getByName("main") {
             // The scriptlet resources and their licence are shared with the desktop browser.
             assets.srcDir("../../resources/adblock")
+            // The video zoom script is shared with the desktop browser too.
+            assets.srcDir("../../resources/media")
             kotlin.srcDir("src/main/kotlin")
         }
         getByName("test") { kotlin.srcDir("src/test/kotlin") }

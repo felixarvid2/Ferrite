@@ -1,6 +1,8 @@
 package se.ferrite.browser
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import se.ferrite.browser.adblock.AdBlocker
 import kotlin.concurrent.thread
 
@@ -10,11 +12,35 @@ class FerriteApp : Application() {
     lateinit var db: Db
         private set
 
+    /** Called when no activity of Ferrite is visible any more (home, another app, screen off), and back. */
+    var onBackground: (() -> Unit)? = null
+    var onForeground: (() -> Unit)? = null
+    private var started = 0
+
+    // Only Ferrite's own screens (not, for example, the test runner's).
+    private fun ours(a: Activity) = a.javaClass.name.startsWith("se.ferrite.browser.")
+
     override fun onCreate() {
         super.onCreate()
         settings = Settings(this)
         db = Db(this)
         AdBlocker.start(this, download = true)
+        // Counting started activities tells leaving the app apart from opening Settings or History.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) {
+                if (ours(a) && started++ == 0) onForeground?.invoke()
+            }
+
+            override fun onActivityStopped(a: Activity) {
+                if (ours(a) && started > 0 && --started == 0 && !a.isChangingConfigurations) onBackground?.invoke()
+            }
+
+            override fun onActivityCreated(a: Activity, b: Bundle?) = Unit
+            override fun onActivityResumed(a: Activity) = Unit
+            override fun onActivityPaused(a: Activity) = Unit
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit
+            override fun onActivityDestroyed(a: Activity) = Unit
+        })
     }
 
     /** Daily update check (setting, default on); at most one request a day. */

@@ -34,4 +34,10 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.isDue(1000, 1000 + UpdateChecker.INTERVAL_MS))
         assertTrue(UpdateChecker.isDue(5000, 1000))
     }
+
+    @Test fun readAtMostStopsAtTheLimit() {
+        val data = ByteArray(20_000) { it.toByte() }
+        org.junit.Assert.assertArrayEquals(data.copyOf(10_000), UpdateChecker.readAtMost(java.io.ByteArrayInputStream(data), 10_000))
+        org.junit.Assert.assertArrayEquals(data, UpdateChecker.readAtMost(java.io.ByteArrayInputStream(data), 50_000))
+    }
 }
