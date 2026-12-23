@@ -54,10 +54,20 @@ index 918ec037..d7fca5a0 100644
  
      TRY(create_profile_directories(paths));
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
-index 55c5565a..2d04197a 100644
+index 55c5565a..8988c645 100644
 --- a/Libraries/LibWebView/Settings.cpp
 +++ b/Libraries/LibWebView/Settings.cpp
-@@ -893,6 +893,13 @@ void Settings::reset_to_defaults()
+@@ -154,7 +154,8 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
+         .name = "ui.toolbar.show_feedback_button"sv,
+         .title = "Show feedback button"sv,
+         .description = "Show the button for sending feedback at the end of the toolbar."sv,
+-        .default_value = true,
++        // Ferrite: feedback goes to the Ladybird project, which does not support this build.
++        .default_value = false,
+         .array_element_type = {},
+     },
+     {
+@@ -893,6 +894,13 @@ void Settings::reset_to_defaults()
      add_list("listeFR"sv, "Liste FR"sv, "Blocks advertising on French websites."sv, "https://easylist-downloads.adblockplus.org/liste_fr.txt"sv, ListCategory::Language);
      add_list("roList"sv, "ROList"sv, "Blocks advertising on Romanian websites."sv, "https://zoso.ro/pages/rolist.txt"sv, ListCategory::Language);
      add_list("ruAdList"sv, "RU AdList"sv, "Blocks advertising on Russian and Ukrainian websites."sv, "https://easylist-downloads.adblockplus.org/ruadlist.txt"sv, ListCategory::Language);

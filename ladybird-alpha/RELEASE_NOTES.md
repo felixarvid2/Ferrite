@@ -22,8 +22,8 @@ chmod +x ferrite-ladybird-alpha-*-linux-x86_64.AppImage
 ./ferrite-ladybird-alpha-*-linux-x86_64.AppImage https://example.org/
 ```
 
-The AppImage needs FUSE 2 (Ubuntu: `libfuse2t64`). Without it, run it with
-`--appimage-extract-and-run`. It installs nothing and is not registered as a web
+AppImages mount themselves with FUSE; if it does not start for lack of FUSE,
+run it with `--appimage-extract-and-run`. It installs nothing and is not registered as a web
 browser.
 
 ## Ferrite's defaults
@@ -31,7 +31,8 @@ browser.
 - **Ad and tracker blocking on**, with EasyList and EasyPrivacy, which update
   themselves daily. More lists and per-site exceptions: Settings, Content blocking.
 - **DuckDuckGo** as the search engine.
-- **No update check** and **no crash reports** sent to the Ladybird project.
+- **No update check**, **no crash reports** and no Feedback button in the
+  toolbar: reports about this build belong with Ferrite, not the Ladybird project.
   This build does not update itself; a newer one is a new download from
   Ferrite's releases.
 - **Its own profile** in `~/.config/Ferrite-Ladybird`,
@@ -59,7 +60,8 @@ history, settings pages and process sandbox.
   are `ferrite-defaults.patch` in this release.
 - Ferrite's build scripts: MIT, in `ladybird-alpha/` of
   https://github.com/felixarvid2/Ferrite.
-- The AppImage bundles third-party libraries; their licences are in
-  `usr/share/Lagom/LICENSES.txt` inside it (`--appimage-extract`). The source
+- The AppImage bundles third-party libraries; their licences are on the
+  browser's `about:licenses` page (and in `usr/share/Lagom/ladybird/LICENSES.txt.br`,
+  Brotli-compressed, inside the AppImage). The source
   code of the LGPL libraries among them (Qt, FFmpeg and others), as built, is
   `ferrite-ladybird-alpha-*-third-party-sources.tar` in this release.

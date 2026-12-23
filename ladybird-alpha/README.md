@@ -35,8 +35,9 @@ Only defaults, in `Libraries/LibWebView` (a setting someone already changed is k
 - DuckDuckGo is the search engine. Ladybird ships with none chosen.
 - No update check against download.ladybird.org: it would offer the official
   Ladybird, which is not this build.
-- Crash reports are never sent. Ladybird asks to send them to its developers;
-  reports from a patched build should not go there.
+- Crash reports are never sent, and the toolbar's Feedback button is hidden.
+  Both go to Ladybird's developers (who ask before sending a crash report), and
+  reports about a patched build should not go there. Help, Send Feedback stays.
 - Its own profile directories, `Ferrite-Ladybird` under `~/.config`,
   `~/.local/share` and `~/.cache`, so it does not share settings, cookies or
   history with an official Ladybird on the same computer.
