@@ -329,7 +329,8 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     @SuppressLint("SetJavaScriptEnabled")
     fun ensureWebView(tab: Tab): WebView {
         tab.webView?.let { return it }
-        val wv = WebView(this)
+        val wv = FerriteWebView(this)
+        wv.keepVisible = { tab === current && settings.backgroundPlay && tab.media.background }
         tab.webView = wv
         wv.settings.apply {
             javaScriptEnabled = true

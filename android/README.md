@@ -75,8 +75,10 @@ picture-in-picture layout). Settings > Video and audio has both switches (defaul
   `mediaPlayback`) shows a media notification with rewind 10 s, play/pause, forward 10 s and close,
   plus a `MediaSession` for headset buttons and the lock screen. Close (or swiping the notification
   away) pauses the page. After 10 minutes paused the service stops itself. Muted or silent media pauses
-  as before. YouTube pauses when the page becomes hidden, so on youtube.com, m.youtube.com, music.youtube.com and
-  youtube-nocookie.com the bridge keeps `document.hidden` false while background play is on.
+  as before. The WebView pauses a playing video as soon as its window is hidden, so `FerriteWebView`
+  keeps the window "visible" to the page while background play goes on. YouTube also pauses when the
+  page becomes hidden, so on youtube.com and youtube-nocookie.com (and subdomains) the bridge keeps
+  `document.hidden` false while background play is on.
   Android 13+ asks once for the notification permission; without it playback still continues.
 - **Picture-in-picture:** while a video plays with sound, leaving the app (Home, gesture) opens a small
   window with only the video (auto-enter on Android 12+, `onUserLeaveHint` below), with rewind,
