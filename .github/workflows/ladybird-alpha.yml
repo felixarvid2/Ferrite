@@ -67,6 +67,13 @@ jobs:
       - name: Install Ladybird's build dependencies
         working-directory: ladybird-src
         run: |
+          # The runner image's /usr/bin/clang is Clang 18; drop it (and any
+          # alternatives for it) so that the script's update-alternatives makes
+          # Clang 22 the default, as its version check requires.
+          for tool in clang clang++; do
+            sudo update-alternatives --remove-all "$tool" 2>/dev/null || true
+            sudo rm -f "/usr/bin/$tool"
+          done
           sudo ./Meta/Docker/ci/install-build-dependencies.sh
           # The runner image's llvm-ar and friends are LLVM 18, which cannot read
           # the LLVM 22 objects (CMake picks them up next to /usr/bin/clang).
