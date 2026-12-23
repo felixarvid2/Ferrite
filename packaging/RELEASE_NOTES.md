@@ -2,12 +2,31 @@ Ferrite is a desktop web browser written in Rust on Chromium (CEF 158,
 Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 
 <!-- security-update -->
-## Security update 0.5.2
+<!-- /security-update -->
+
+## New in 0.6.0
+
+- Zoom a fullscreen video and keep the zoom, like "pinch to zoom" in the
+  YouTube app: pinch with two fingers on Android (two fingers also move the
+  picture), Ctrl + mouse wheel or a touchpad pinch on the desktop. It snaps to
+  the whole picture near 1x and to exactly filling the screen near "fill", and
+  the zoom is used again for the next video and the next fullscreen on the same
+  site. The player's controls are not zoomed.
+- Android: background play. Audio and video keep playing when you leave the
+  app or turn the screen off, with a media notification (back/forward 10 s,
+  play/pause, close) and lock-screen and headset controls. YouTube is kept
+  from pausing itself.
+- Android: picture-in-picture. A playing video moves to a small window when
+  you leave the app (or from the menu), showing only the video, with
+  back/forward and play/pause buttons.
+- Android: both are in Settings > Video and audio (on by default). Android 13+
+  asks once for permission to show notifications.
+
+## New in 0.5.2 (security update)
 
 - Chromium engine: `cef` 158.0.0 → 158.1.1 (CEF 158.0.7).
 - Desktop: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
 - Android: `serde_json` updated from 1.0.154 (RUSTSEC-2026-0649).
-<!-- /security-update -->
 
 ## New in 0.5.1 (security update)
 

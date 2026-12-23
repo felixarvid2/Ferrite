@@ -14,13 +14,18 @@ codecs come from the device, so there are no codec variants.
 - Bookmarks and history (SQLite) with search, a native new-tab page with top sites, dark theme
   following the system (WebView algorithmic darkening).
 - Ad and tracker blocking like the desktop browser (see below).
+- Video: pinch a fullscreen video to zoom it (see "Video zoom" below); background play with a media
+  notification; picture-in-picture (see "Background play and picture-in-picture").
 - Update check: once a day (setting, default on) the app asks the GitHub releases API for the
   newest `ferrite-v*` release that has an APK and shows "Update available" in the menu. It links to the APK;
   nothing is installed silently.
 
 ## Security choices
 
-- No `addJavascriptInterface` and no JS bridges at all. File and content access are off, universal/file
+- No `addJavascriptInterface`. The only page-to-app channel is the media bridge (`ferriteMedia`, an
+  androidx `WebMessageListener`, see "Background play and picture-in-picture"): it accepts only a small JSON
+  playback state (at most 1 KB) and can do nothing but show or update the media notification and offer
+  picture-in-picture. File and content access are off, universal/file
   URL access off, mixed content `NEVER_ALLOW`, Safe Browsing on.
 - TLS errors are never bypassed: `onReceivedSslError` cancels and shows an error page.
 - Top-level navigation only to http, https, `about:blank` and `data:` (the latter only from the address bar).
@@ -47,6 +52,40 @@ Same design as the desktop (`core/src/blocker.rs`, `app/src/browser/inject.rs`):
 - Scriptlets/CSS: `WebViewCompat.addDocumentStartJavaScript` (feature `DOCUMENT_START_SCRIPT`) registers the
   host-guarded script for the target origin before each navigation (own loads, `shouldOverrideUrlLoading`,
   page start); the previous handler is removed. The emulator test checks that it runs before the page's inline scripts.
+
+## Video zoom
+
+`resources/media/video-zoom.js` (shared with the desktop, injected at document start in every frame):
+when a video is fullscreen, two fingers zoom and move the video itself instead of the page, like
+"pinch to zoom" in the YouTube app. The zoom stays when the fingers are lifted and is used again for
+the next video and the next fullscreen on the same site (the site's `localStorage`, key
+`ferrite.videoZoom`). It snaps to the whole picture near 1x and to exactly filling the screen near
+"fill"; a short label shows "Original", "Zoomed to fill" or the factor. The player's controls are not
+zoomed, and a single tap still reaches them. Outside fullscreen a pinch zooms the page as before.
+
+## Background play and picture-in-picture
+
+`assets/media-bridge.js` runs at document start in every frame and reports the playing media element
+(playing, audible, video size) to the app through `WebViewCompat.addWebMessageListener` (object
+`ferriteMedia`, feature `WEB_MESSAGE_LISTENER`); the app answers with commands (play, pause, seek,
+picture-in-picture layout). Settings > Video and audio has both switches (default on).
+
+- **Background play:** when the app goes to the background (Home, another app, screen off) while a
+  tab plays audible media, the WebView is not paused and `MediaService` (foreground service, type
+  `mediaPlayback`) shows a media notification with rewind 10 s, play/pause, forward 10 s and close,
+  plus a `MediaSession` for headset buttons and the lock screen. Close (or swiping the notification
+  away) pauses the page. After 10 minutes paused the service stops itself. Muted or silent media pauses
+  as before. YouTube pauses when the page becomes hidden, so on youtube.com, m.youtube.com, music.youtube.com and
+  youtube-nocookie.com the bridge keeps `document.hidden` false while background play is on.
+  Android 13+ asks once for the notification permission; without it playback still continues.
+- **Picture-in-picture:** while a video plays with sound, leaving the app (Home, gesture) opens a small
+  window with only the video (auto-enter on Android 12+, `onUserLeaveHint` below), with rewind,
+  play/pause and forward buttons. The menu item "Picture-in-picture" opens it directly. The page gets
+  CSS that shows the playing video over the whole window and hides everything else; it is removed when
+  the window is expanded. Closing the window pauses the video.
+
+Any page can report "playing" and so keep running in the background, but only with the visible
+notification, which the user can close; the setting turns it off.
 
 ## Limits (differences from desktop Ferrite)
 

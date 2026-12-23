@@ -651,6 +651,7 @@ wrap_browser_view_delegate! {
             // Login capture needs its DevTools session before the first
             // navigation (see inject::capture_ensure).
             super::inject::capture_ensure(&mut browser);
+            super::inject::video_zoom(&mut browser);
             later(move |s| browser_created(s, tab, browser));
         }
 

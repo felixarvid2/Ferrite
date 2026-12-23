@@ -14,6 +14,18 @@
             app:title="Homepage"
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
+    <PreferenceCategory app:title="Video and audio">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="background_play"
+            app:summary="Keeps playing when you leave Ferrite or turn off the screen, with controls in the notification."
+            app:title="Background play" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="picture_in_picture"
+            app:summary="A playing video continues in a small window when you leave Ferrite."
+            app:title="Picture-in-picture" />
+    </PreferenceCategory>
     <PreferenceCategory app:title="Privacy and security">
         <SwitchPreferenceCompat
             app:defaultValue="true"

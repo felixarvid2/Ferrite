@@ -526,6 +526,27 @@ pub fn clear_all(mut browser_of: impl FnMut(i32) -> Option<Browser>) {
     }
 }
 
+/// Pinch/Ctrl+wheel zoom of fullscreen videos (shared with Android).
+const VIDEO_ZOOM_JS: &str = include_str!("../../../resources/media/video-zoom.js");
+
+/// Register the video zoom script for every new document of this browser
+/// (once, at browser creation; it needs no per-site state). The page the
+/// browser may already be loading gets it too: the script guards against
+/// running twice.
+pub fn video_zoom(browser: &mut Browser) {
+    cdp::ensure(browser);
+    send(
+        browser,
+        "Page.addScriptToEvaluateOnNewDocument",
+        serde_json::json!({ "source": VIDEO_ZOOM_JS }),
+    );
+    send(
+        browser,
+        "Runtime.evaluate",
+        serde_json::json!({ "expression": VIDEO_ZOOM_JS }),
+    );
+}
+
 /// The browser closed.
 pub fn closed(browser_id: i32) {
     ENTRIES.with(|e| e.borrow_mut().remove(&browser_id));

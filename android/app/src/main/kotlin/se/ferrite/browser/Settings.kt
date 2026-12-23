@@ -44,6 +44,17 @@ class Settings(ctx: Context) {
 
     val updateCheck: Boolean get() = prefs.getBoolean(UPDATE_CHECK, true)
 
+    /** Audio and video keep playing when Ferrite is left or the screen turns off. */
+    val backgroundPlay: Boolean get() = prefs.getBoolean(BACKGROUND_PLAY, true)
+
+    /** A playing video continues in a small window when Ferrite is left. */
+    val pictureInPicture: Boolean get() = prefs.getBoolean(PICTURE_IN_PICTURE, true)
+
+    /** The notification permission (Android 13+) was asked for once, for background play. */
+    var askedNotifications: Boolean
+        get() = prefs.getBoolean(ASKED_NOTIFICATIONS, false)
+        set(v) = prefs.edit().putBoolean(ASKED_NOTIFICATIONS, v).apply()
+
     var lastUpdateCheck: Long
         get() = prefs.getLong(LAST_UPDATE_CHECK, 0)
         set(v) = prefs.edit().putLong(LAST_UPDATE_CHECK, v).apply()
@@ -82,6 +93,9 @@ class Settings(ctx: Context) {
         const val ADBLOCK = "adblock"
         const val EXCEPTIONS = "adblock_exceptions"
         const val UPDATE_CHECK = "update_check"
+        const val BACKGROUND_PLAY = "background_play"
+        const val PICTURE_IN_PICTURE = "picture_in_picture"
+        private const val ASKED_NOTIFICATIONS = "asked_notifications"
         private const val LAST_UPDATE_CHECK = "last_update_check"
         private const val UPDATE_VERSION = "update_version"
         private const val UPDATE_URL = "update_url"

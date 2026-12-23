@@ -14,7 +14,9 @@ Network traffic went through an HTTPS-intercepting proxy.
 `android/` holds Ferrite for Android (Kotlin, Android System WebView, adblock-rust over JNI); see
 [android/README.md](../android/README.md). Verified: host tests of the Rust crate, Kotlin unit tests, and
 (in CI, `ferrite-android.yml`) the release build and an emulator smoke test of blocking plus document-start
-scriptlet timing. Not verified: real-world sites (YouTube ads), real devices, ABIs other than x86_64 at runtime,
+scriptlet timing, plus background play (video keeps playing with the media notification when the
+activity is stopped, pauses when the setting is off) and picture-in-picture layout (`MediaPlaybackTest`).
+Not verified: real-world sites (YouTube ads), real devices, ABIs other than x86_64 at runtime,
 low-memory phones. No Proton Pass, no extensions.
 
 ## Ad and tracker blocking
@@ -240,6 +242,21 @@ sleeping handed-over tab waking, controlled tabs not sleeping, private-window ta
   served locally); MP3 audio plays.
 - MP4 (H.264/AAC) does not: `DEMUXER_ERROR_NO_SUPPORTED_STREAMS`, as expected
   for CEF builds without proprietary codecs (see Known limitations).
+
+### Video zoom (desktop and Android)
+
+`resources/media/video-zoom.js`, injected at document start (desktop: CDP
+`Page.addScriptToEvaluateOnNewDocument` at browser creation, see
+`inject::video_zoom`; Android: `addDocumentStartJavaScript`). Verified in
+Playwright Chromium with Pixel 7 touch emulation on a YouTube-like local page:
+a two-finger pinch in fullscreen zooms the video (transform scale 2) and not
+the page (`visualViewport.scale` 1), panning keeps the point under the fingers,
+pinching out snaps to the whole picture, pinching to about the fill factor
+snaps to exactly fill, the zoom survives leaving fullscreen and a reload, a
+single tap still reaches the player, and outside fullscreen a pinch zooms the
+page as before. Desktop: Ctrl + wheel (touchpad pinch) in fullscreen. Not
+verified on real YouTube (it asks this test machine to sign in) or on a real
+phone.
 
 ### Web platform probe
 
