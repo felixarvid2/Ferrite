@@ -116,8 +116,22 @@ class MediaPlaybackTest {
         val scenario = ActivityScenario.launch<BrowserActivity>(intent)
         waitFor(scenario, "page load") { it.current?.webView?.title == "media" && it.current?.loading == false }
         scenario.onActivity { it.current!!.webView!!.settings.mediaPlaybackRequiresUserGesture = false }
-        eval(scenario, "document.querySelector('video').play().then(() => 'ok', e => String(e))")
-        waitFor(scenario, "the page to report playback") { it.current!!.media.let { m -> m.playing && m.audible && m.video } }
+        eval(scenario, "window.__played = 'pending'; document.querySelector('video').play().then(() => { window.__played = 'ok'; }, e => { window.__played = String(e); })")
+        try {
+            waitFor(scenario, "the page to report playback") { it.current!!.media.let { m -> m.playing && m.audible && m.video } }
+        } catch (e: AssertionError) {
+            // Say where it stopped: the bridge not running, playback failing, or the app not taking the reports.
+            val page = eval(
+                scenario,
+                "(function(){var v=document.querySelector('video');return JSON.stringify({object:typeof window.ferriteMedia," +
+                    "bridge:!!window[Symbol.for('ferrite.mediaBridge')],zoom:!!window[Symbol.for('ferrite.videoZoom')]," +
+                    "played:window.__played,paused:v.paused,muted:v.muted,volume:v.volume,w:v.videoWidth,ready:v.readyState," +
+                    "error:v.error&&v.error.code});})()",
+            )
+            var app = ""
+            scenario.onActivity { a -> app = "media=${a.current?.media} frame=${a.current?.mediaFrame != null}" }
+            throw AssertionError("${e.message}; page=$page; $app")
+        }
         return scenario
     }
 
