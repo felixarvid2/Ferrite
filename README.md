@@ -115,6 +115,16 @@ Chromium: one page per window, no JavaScript, no sandbox. It is released as the 
 `lodestone-alpha-v<version>` and is not part of Ferrite's packages or updates; Ferrite keeps CEF.
 CI: `.github/workflows/lodestone-alpha.yml`.
 
+## Ladybird alpha
+
+[ladybird-alpha/](ladybird-alpha/README.md) is a separate, experimental download of the
+[Ladybird](https://ladybird.org/) browser (its own engine and Qt window, not Chromium), built from a
+pinned Ladybird release with Ferrite's defaults: ad and tracker blocking on, DuckDuckGo, no update
+check or crash reports to the Ladybird project, and its own profile. Ladybird cannot be embedded in
+Ferrite's UI, so this is Ladybird's browser, not Ferrite's. It is released as the AppImage prerelease
+`ladybird-alpha-v<version>` and is not part of Ferrite's packages or updates; Ferrite keeps CEF.
+CI: `.github/workflows/ladybird-alpha.yml`.
+
 ## Status
 
 See [docs/STATUS.md](docs/STATUS.md) for verified features, untested areas,

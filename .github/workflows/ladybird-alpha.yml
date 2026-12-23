@@ -1,0 +1,150 @@
+name: ladybird-alpha
+
+# Ferrite Ladybird alpha (ladybird-alpha/README.md): the Ladybird browser at the
+# commit in ladybird-alpha/LADYBIRD_REV with ladybird-alpha/ferrite-defaults.patch,
+# as an AppImage for Linux x86_64. It is not Ferrite: no CEF, no Ferrite UI.
+#
+# Pull requests that change it build and smoke-test the AppImage. A manual run
+# does the same and uploads it as an artifact; with publish=true it also creates
+# the prerelease ladybird-alpha-v<VERSION>. That tag matches neither ferrite-v*
+# nor ferrite-mcp-v*, so Ferrite's release, apt and update-check paths ignore it.
+#
+# The first build of a Ladybird version takes hours on a standard runner (vcpkg
+# builds Qt, Skia, ANGLE and FFmpeg first). The vcpkg packages and ccache are
+# saved as soon as they exist, so a run that times out leaves a faster rerun.
+
+on:
+  pull_request:
+    paths: ["ladybird-alpha/**", ".github/workflows/ladybird-alpha.yml"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the prerelease ladybird-alpha-v<VERSION>"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ladybird-alpha-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: "true"
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/share/powershell
+          df -h / "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the pinned Ladybird commit
+        id: pin
+        run: |
+          rev=$(cat ladybird-alpha/LADYBIRD_REV)
+          echo "$rev" | grep -Eqx '[0-9a-f]{40}' || { echo "LADYBIRD_REV must be a full commit id" >&2; exit 1; }
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: LadybirdBrowser/ladybird
+          ref: ${{ steps.pin.outputs.rev }}
+          path: ladybird-src
+          persist-credentials: false
+      - name: Check that LADYBIRD_TAG names LADYBIRD_REV
+        run: |
+          tag=$(cat ladybird-alpha/LADYBIRD_TAG)
+          tagged=$(git ls-remote https://github.com/LadybirdBrowser/ladybird "refs/tags/$tag^{}" "refs/tags/$tag" | sort -k2 | tail -1 | cut -f1)
+          [ "$tagged" = "${{ steps.pin.outputs.rev }}" ] || { echo "tag $tag is $tagged, not LADYBIRD_REV" >&2; exit 1; }
+      - name: Install Ladybird's build dependencies
+        working-directory: ladybird-src
+        run: |
+          sudo ./Meta/Docker/ci/install-build-dependencies.sh
+          # The runner image's llvm-ar and friends are LLVM 18, which cannot read
+          # the LLVM 22 objects (CMake picks them up next to /usr/bin/clang).
+          llvm=$(clang -dumpversion | cut -d. -f1)
+          for tool in llvm-ar llvm-ranlib llvm-nm llvm-objcopy llvm-objdump llvm-strip llvm-readelf; do
+            if [ -x "/usr/lib/llvm-$llvm/bin/$tool" ]; then sudo ln -sf "/usr/lib/llvm-$llvm/bin/$tool" "/usr/bin/$tool"; fi
+          done
+          llvm-ar --version
+          sudo apt-get install -y --no-install-recommends ccache xvfb xauth
+      - name: Restore the vcpkg packages
+        id: vcpkg
+        uses: actions/cache/restore@v4
+        with:
+          path: ladybird-src/Build/caches/vcpkg-binary-cache
+          key: ladybird-alpha-vcpkg-${{ hashFiles('ladybird-src/vcpkg.json', 'ladybird-src/Meta/CMake/vcpkg/**') }}
+          restore-keys: ladybird-alpha-vcpkg-
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ladybird-alpha-ccache-${{ steps.pin.outputs.rev }}-${{ github.run_id }}
+          restore-keys: |
+            ladybird-alpha-ccache-${{ steps.pin.outputs.rev }}-
+            ladybird-alpha-ccache-
+      - name: Build the dependencies and configure
+        run: ladybird-alpha/build.sh ladybird-src dist configure
+      - name: Save the vcpkg packages
+        if: steps.vcpkg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ladybird-src/Build/caches/vcpkg-binary-cache
+          key: ${{ steps.vcpkg.outputs.cache-primary-key }}
+      - name: Build the AppImage
+        # Below the job's limit, so that ccache is still saved when this times out.
+        timeout-minutes: 300
+        run: |
+          ladybird-alpha/build.sh ladybird-src dist
+          ccache --show-stats
+      - name: Save ccache
+        if: always() && steps.ccache.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - name: Smoke test
+        run: ladybird-alpha/smoke-test.sh dist/ferrite-ladybird-alpha-*-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrite-ladybird-alpha
+          path: |
+            dist/*.AppImage
+            dist/*.tar
+            dist/*.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ferrite-ladybird-alpha
+          path: dist
+      - name: Create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat ladybird-alpha/VERSION)
+          cp ladybird-alpha/ferrite-defaults.patch dist/
+          gh release create "ladybird-alpha-v$version" dist/* \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --prerelease --latest=false \
+            --title "Ferrite Ladybird alpha $version" \
+            --notes-file ladybird-alpha/RELEASE_NOTES.md
