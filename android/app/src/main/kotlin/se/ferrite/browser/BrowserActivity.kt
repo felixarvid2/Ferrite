@@ -173,8 +173,8 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
         AdBlocker.onChange = { ui.post { current?.let { t -> if (t.webView != null) DocumentStart.prepare(t, t.topUrl, settings) } } }
         MediaService.controls = this
-        app.onBackground = { onAppBackground() }
-        app.onForeground = { MediaService.stop(this) }
+        app.onBackground = backgroundHook
+        app.onForeground = foregroundHook
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         restoreSession()
@@ -209,8 +209,9 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     override fun onDestroy() {
         AdBlocker.onChange = null
         if (MediaService.controls === this) MediaService.controls = null
-        app.onBackground = null
-        app.onForeground = null
+        // Another instance may already have taken over (a new one is created before this one is gone).
+        if (app.onBackground === backgroundHook) app.onBackground = null
+        if (app.onForeground === foregroundHook) app.onForeground = null
         MediaService.stop(this)
         unregisterReceiver(pipReceiver)
         saveSession()
@@ -795,10 +796,14 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) current?.webView?.onPause()
     }
 
+    private val backgroundHook: () -> Unit = { onAppBackground() }
+    private val foregroundHook: () -> Unit = { MediaService.stop(this) }
+
     /** No activity of Ferrite is visible any more: keep playing with a notification, or pause. */
     private fun onAppBackground() {
-        if (inPip) return
-        val t = current ?: return
+        val t = current
+        Log.i("Media", "app in background: pip=$inPip media=${t?.media} backgroundPlay=${settings.backgroundPlay}")
+        if (inPip || t == null) return
         if (!t.media.background) return
         if (settings.backgroundPlay) {
             MediaService.start(this, t.displayTitle, site(t), t.favicon, playing = true)
