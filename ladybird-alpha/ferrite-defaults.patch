@@ -1,0 +1,106 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 3aba958a..b034cb25 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1605,7 +1605,7 @@ ErrorOr<void> Application::create_profile([[maybe_unused]] Optional<StringView>
+     profile_roots.cache = LexicalPath { profile_roots.cache }.parent().string();
+ #endif
+ 
+-    m_instance_data_directory = LexicalPath::join(profile_roots.data, "Ladybird"sv).string();
++    m_instance_data_directory = LexicalPath::join(profile_roots.data, "Ferrite-Ladybird"sv).string();
+ 
+ #if defined(AK_OS_ANDROID)
+     m_profile = TRY(Profile::create_legacy(profile_roots));
+diff --git a/Libraries/LibWebView/CrashReportStore.cpp b/Libraries/LibWebView/CrashReportStore.cpp
+index fdb696bf..930da2a5 100644
+--- a/Libraries/LibWebView/CrashReportStore.cpp
++++ b/Libraries/LibWebView/CrashReportStore.cpp
+@@ -43,7 +43,7 @@ using namespace Core::CrashReportData;
+ 
+ ByteString CrashReportStore::default_directory()
+ {
+-    return LexicalPath::join(Core::StandardPaths::user_data_directory(), "Ladybird"sv, "CrashReports"sv).string();
++    return LexicalPath::join(Core::StandardPaths::user_data_directory(), "Ferrite-Ladybird"sv, "CrashReports"sv).string();
+ }
+ 
+ // The browser's own store. It moves into the profile once the profile is known.
+diff --git a/Libraries/LibWebView/Profile.cpp b/Libraries/LibWebView/Profile.cpp
+index 918ec037..d7fca5a0 100644
+--- a/Libraries/LibWebView/Profile.cpp
++++ b/Libraries/LibWebView/Profile.cpp
+@@ -17,7 +17,7 @@ namespace WebView {
+ 
+ static ByteString profile_path(StringView root, StringView identifier)
+ {
+-    return LexicalPath::join(root, "Ladybird"sv, "Profiles"sv, identifier).string();
++    return LexicalPath::join(root, "Ferrite-Ladybird"sv, "Profiles"sv, identifier).string();
+ }
+ 
+ static ErrorOr<void> create_profile_directories(ProfilePaths const& paths)
+@@ -161,11 +161,11 @@ ErrorOr<Profile> Profile::create(ProfileSelection const& selection, ProfileRoots
+ ErrorOr<Profile> Profile::create_legacy(ProfileRoots const& roots)
+ {
+     ProfilePaths paths {
+-        .config = LexicalPath::join(roots.config, "Ladybird"sv).string(),
+-        .data = LexicalPath::join(roots.data, "Ladybird"sv).string(),
+-        .cache = LexicalPath::join(roots.cache, "Ladybird"sv).string(),
++        .config = LexicalPath::join(roots.config, "Ferrite-Ladybird"sv).string(),
++        .data = LexicalPath::join(roots.data, "Ferrite-Ladybird"sv).string(),
++        .cache = LexicalPath::join(roots.cache, "Ferrite-Ladybird"sv).string(),
+         .runtime = roots.runtime,
+-        .identity = LexicalPath::join(roots.data, "Ladybird"sv).string(),
++        .identity = LexicalPath::join(roots.data, "Ferrite-Ladybird"sv).string(),
+     };
+ 
+     TRY(create_profile_directories(paths));
+diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
+index 55c5565a..8988c645 100644
+--- a/Libraries/LibWebView/Settings.cpp
++++ b/Libraries/LibWebView/Settings.cpp
+@@ -154,7 +154,8 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
+         .name = "ui.toolbar.show_feedback_button"sv,
+         .title = "Show feedback button"sv,
+         .description = "Show the button for sending feedback at the end of the toolbar."sv,
+-        .default_value = true,
++        // Ferrite: feedback goes to the Ladybird project, which does not support this build.
++        .default_value = false,
+         .array_element_type = {},
+     },
+     {
+@@ -893,6 +894,13 @@ void Settings::reset_to_defaults()
+     add_list("listeFR"sv, "Liste FR"sv, "Blocks advertising on French websites."sv, "https://easylist-downloads.adblockplus.org/liste_fr.txt"sv, ListCategory::Language);
+     add_list("roList"sv, "ROList"sv, "Blocks advertising on Romanian websites."sv, "https://zoso.ro/pages/rolist.txt"sv, ListCategory::Language);
+     add_list("ruAdList"sv, "RU AdList"sv, "Blocks advertising on Russian and Ukrainian websites."sv, "https://easylist-downloads.adblockplus.org/ruadlist.txt"sv, ListCategory::Language);
++
++    // Ferrite defaults: block ads and trackers, and search with DuckDuckGo.
++    for (auto& list : m_content_blocker_lists) {
++        if (list.identifier == "easyList"sv || list.identifier == "easyPrivacy"sv)
++            list.enabled = true;
++    }
++    m_search_engine_settings.engine = find_search_engine_by_name("DuckDuckGo"sv);
+ }
+ 
+ JsonValue Settings::serialize_json() const
+diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
+index 1f678026..8c55ee53 100644
+--- a/Libraries/LibWebView/Settings.h
++++ b/Libraries/LibWebView/Settings.h
+@@ -266,14 +266,14 @@ struct WEBVIEW_API SettingsData {
+     HashMap<Web::Permissions::PermissionName, PermissionPolicy> m_permission_policies;
+ 
+     GlobalPrivacyControl m_global_privacy_control { GlobalPrivacyControl::No };
+-    CrashReportSending m_crash_report_sending { CrashReportSending::AskMe };
++    CrashReportSending m_crash_report_sending { CrashReportSending::NeverSend };
+ 
+     bool m_background_networking_enabled { true };
+-    bool m_filter_list_updates_enabled { false };
++    bool m_filter_list_updates_enabled { true };
+ #if defined(LADYBIRD_HAS_UPDATE_CHECK)
+-    bool m_update_checks_enabled { true };
++    bool m_update_checks_enabled { false };
+ #endif
+-    bool m_content_blocker_enabled { false };
++    bool m_content_blocker_enabled { true };
+     HashTable<String> m_content_blocker_disabled_sites;
+     Vector<ContentBlockerList> m_content_blocker_lists;
+     String m_custom_content_blocker_filters;
