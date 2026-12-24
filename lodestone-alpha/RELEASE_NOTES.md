@@ -31,8 +31,8 @@ another site needs a new start or a link.
 - **Engine:** Lodestone at the commit in `LODESTONE_REV`, run through its
   `lode-shell` host. Lodestone itself calls `lode-shell` a test host, not a
   browser, and this release does not change that.
-- **No JavaScript.** Scripts on pages do not run (`lode-shell` cannot run them in a
-  window). Sites that need JavaScript will not work.
+- **No JavaScript.** Scripts on pages do not run: Lodestone can run them, but this window
+  has no sandbox. Sites that need JavaScript will not work.
 - **No sandbox.** The whole engine runs in one process with your user's rights.
   Ferrite runs Chromium's sandbox; this does not. A bug in Lodestone triggered by a
   hostile page runs in that process.
@@ -41,7 +41,10 @@ another site needs a new start or a link.
   never written to disk. There is an in-memory HTTP cache. Downloads are not saved.
 - **Files:** a `file:` page you open yourself can load other local files. Web pages
   cannot load `file:` URLs.
-- **Fonts:** the bundled DejaVu fonts, not your system's.
+- **Fonts:** the bundled Liberation, DejaVu, Open Sans and Noto Sans fonts, not your
+  system's.
+- **Built** with a profile of the engine loading saved pages, which makes it a few percent
+  faster.
 - **Tested:** each build is checked to render a page to a PNG and to open a window
   under Xvfb that stays up. Scrolling with the mouse wheel in the window has not been
   tested. Nothing else is promised.
@@ -49,6 +52,7 @@ another site needs a new start or a link.
 ## Licences
 
 Ferrite: MIT (`licenses/Ferrite-LICENSE`). Lodestone: MIT or Apache-2.0
-(`licenses/Lodestone-LICENSE-*`). DejaVu fonts: `licenses/DejaVu-fonts.txt`. Every
-Rust crate compiled into the program, with its declared licence:
-`licenses/THIRD-PARTY.txt`.
+(`licenses/Lodestone-LICENSE-*`), with its JavaScript engine
+(`licenses/JavaScript-lodestone-*`) and data from Unicode CLDR
+(`licenses/CLDR-LICENSE`). Fonts: `licenses/*-fonts.txt`. Every Rust crate compiled
+into the program, with its declared licence: `licenses/THIRD-PARTY.txt`.
