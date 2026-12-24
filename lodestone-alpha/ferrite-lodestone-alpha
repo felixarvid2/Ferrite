@@ -1,7 +1,7 @@
 #!/bin/sh
 # Ferrite Lodestone alpha: opens one page with the Lodestone engine in a window.
 # Network on (TLS certificates verified), cookies in memory for this run only,
-# JavaScript off: Lodestone's window host cannot run scripts at all.
+# JavaScript off: this window has no sandbox.
 set -eu
 here=$(dirname "$(readlink -f "$0")")
 case "${1-}" in

@@ -15,7 +15,7 @@ window per page): [RELEASE_NOTES.md](RELEASE_NOTES.md), which is also the
 |---|---|
 | `LODESTONE_REV` | The Lodestone commit (full id) the bundle is built from |
 | `VERSION` | The alpha version; the release tag is `lodestone-alpha-v<VERSION>` |
-| `build.sh` | Builds `lode-shell` from a Lodestone checkout and packs the bundle |
+| `build.sh` | Builds `lode-shell` from a Lodestone checkout, optimised with a profile of itself (Lodestone's `tools/pgo.py`), and packs the bundle |
 | `third_party.py` | Lists the crates compiled into `lode-shell` with their licences |
 | `ferrite-lodestone-alpha` | The launcher in the bundle (one page, network on, cookies in memory) |
 | `smoke-test.sh` | Checks an unpacked bundle: PNG render, launcher arguments, window under Xvfb |
@@ -28,6 +28,8 @@ Lodestone pins its own toolchain (`rust-toolchain.toml`, Rust 1.97), which
 ```sh
 git clone https://github.com/felixarvid2/Lodestone lodestone-src
 git -C lodestone-src checkout "$(cat lodestone-alpha/LODESTONE_REV)"
+git -C lodestone-src submodule update --init
+(cd lodestone-src && rustup component add llvm-tools)
 lodestone-alpha/build.sh lodestone-src dist
 lodestone-alpha/smoke-test.sh dist/ferrite-lodestone-alpha-*-linux-x86_64
 ```
