@@ -106,6 +106,15 @@ function applyTheme(t) {
 }
 let themePref = "dark";
 try { const c = localStorage.getItem("ferrite-theme"); if (c) { themePref = c; applyTheme(c); } } catch (_) {}
+// The colour theme works the same way (the CSS only exists in standard Ferrite).
+function applyColor(c) { document.documentElement.dataset.color = c; }
+try { const c = localStorage.getItem("ferrite-color"); if (c) applyColor(c); } catch (_) {}
+// Another ferrite:// page on the same host changed the theme or colour.
+window.addEventListener("storage", e => {
+  if (!e.newValue) return;
+  if (e.key === "ferrite-theme") { themePref = e.newValue; applyTheme(themePref); }
+  if (e.key === "ferrite-color") applyColor(e.newValue);
+});
 // Follow OS changes live when the preference is "system".
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (themePref === "system") applyTheme("system"); });
 // With vertical tabs the window already has a sidebar, so internal pages
@@ -115,11 +124,21 @@ function applyNavLayout(vertical) {
   try { localStorage.setItem("ferrite-topnav", vertical ? "1" : "0"); } catch (_) {}
 }
 try { if (localStorage.getItem("ferrite-topnav") === "1") document.documentElement.setAttribute("data-topnav", ""); } catch (_) {}
-api("settings_get").then(r => {
-  themePref = r.settings.theme; applyTheme(themePref);
-  applyNavLayout(r.settings.vertical_tabs);
-  try { localStorage.setItem("ferrite-theme", r.settings.theme); } catch (_) {}
-}).catch(() => {});
+function loadLook() {
+  return api("settings_get").then(r => {
+    themePref = r.settings.theme; applyTheme(themePref);
+    applyColor(r.settings.color_theme);
+    applyNavLayout(r.settings.vertical_tabs);
+    try {
+      localStorage.setItem("ferrite-theme", r.settings.theme);
+      localStorage.setItem("ferrite-color", r.settings.color_theme);
+    } catch (_) {}
+  }).catch(() => {});
+}
+loadLook();
+// Each internal host is its own origin, so `storage` does not reach the others:
+// they re-read the settings when their tab is shown again.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadLook(); });
 
 // Ferrite's field-line motif, shared by internal pages: a faint band of
 // magnetic field lines behind the page header (the New Tab page draws a

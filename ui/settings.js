@@ -9,6 +9,7 @@ async function load() {
     const v = settings[input.dataset.key];
     if (input.type === "checkbox") input.checked = !!v; else input.value = String(v);
   }
+  renderColors(r);
   renderExceptions();
   renderNeverSave();
   loadPerms();
@@ -17,6 +18,17 @@ async function load() {
   loadImport();
   const a = await api("about");
   document.getElementById("about").textContent = `Ferrite ${a.ferrite} · Chromium ${a.chromium} · CEF ${a.cef}` + (a.sandbox ? "" : " · sandbox disabled");
+}
+function renderColors(r) {
+  document.getElementById("color-row").hidden = r.edition === "mcp";
+  const box = document.getElementById("colors");
+  box.replaceChildren(...r.color_themes.map(c => el("button", { type: "button", class: "swatch", role: "radio", "data-color": c.id, title: c.name, "aria-label": c.name, "aria-checked": String(c.id === settings.color_theme), onclick: async () => {
+    try { settings = await api("settings_set", { patch: { color_theme: c.id } }); }
+    catch (e) { alert(e.message); return; }
+    for (const b of box.children) b.setAttribute("aria-checked", String(b.dataset.color === c.id));
+    applyColor(c.id);
+    try { localStorage.setItem("ferrite-color", c.id); } catch (_) {}
+  } })));
 }
 function renderExceptions() {
   const box = document.getElementById("adblock-sites");

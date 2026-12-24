@@ -7,6 +7,7 @@ use super::{
 };
 use anyhow::{anyhow, bail, Context, Result};
 use cef::*;
+use ferrite_core::color_theme::ColorTheme;
 use ferrite_core::commands::Command;
 use ferrite_core::omnibox::{display_url, security_level};
 use ferrite_mcp::policy::Control;
@@ -110,6 +111,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         "ai_window": w.ai,
         "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
         "theme": s.settings.theme,
+        "color_theme": s.settings.color_theme,
         "tabs": tabs,
         "active": w.active,
         "nav": nav,
@@ -474,9 +476,14 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             "profile": s.launch.profile,
             "profile_dir": s.paths.root,
             "private": private,
+            "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
+            "color_themes": ColorTheme::all()
+                .iter()
+                .map(|c| json!({ "id": c.id(), "name": c.name() }))
+                .collect::<Vec<_>>(),
         }),
         "settings_set" => {
-            let before_theme = s.settings.theme;
+            let before_look = (s.settings.theme, s.settings.color_theme);
             let before_exceptions = s.settings.adblock_exceptions.clone();
             let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
             s.settings
@@ -505,9 +512,12 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             if s.settings.adblock_exceptions != before_exceptions {
                 super::handlers::apply_exceptions(s);
             }
-            if s.settings.theme != before_theme {
+            if (s.settings.theme, s.settings.color_theme) != before_look {
                 super::theme::apply_to_context(s, None);
-                if let Some(ctx) = s.private_context.clone() {
+                for ctx in [s.private_context.clone(), s.ai_context.clone()]
+                    .into_iter()
+                    .flatten()
+                {
                     super::theme::apply_to_context(s, Some(&ctx));
                 }
             }

@@ -16,6 +16,10 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
 - Browser state (history, bookmarks, permissions, downloads list) is stored in
   SQLite. Settings and session are JSON files.
 - The browser UI is HTML, CSS and JavaScript in `ui/`, embedded in the binary.
+- Settings > Appearance has a dark, light or system theme and, in standard
+  Ferrite, a colour (Default, Blue, Green, Purple, Pink, Red, Orange, Yellow,
+  Graphite) that tints tabs, toolbar and internal pages. Private and AI windows
+  keep their own colours.
 - Private windows use an in-memory profile that is discarded when the last
   private window closes.
 - Tab sleeping unloads idle background tabs to save memory.
