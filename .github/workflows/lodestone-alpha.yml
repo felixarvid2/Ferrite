@@ -52,7 +52,10 @@ jobs:
           persist-credentials: false
       - name: Install the toolchain from Lodestone's rust-toolchain.toml
         working-directory: lodestone-src
-        run: rustup show
+        run: |
+          rustup show
+          # Merges the profile that build.sh optimises with.
+          rustup component add llvm-tools
       - uses: actions/cache@v4
         with:
           path: |

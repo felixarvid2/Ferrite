@@ -2,9 +2,9 @@
 # Builds the Ferrite Lodestone alpha bundle from a Lodestone checkout at
 # LODESTONE_REV: Lodestone's lode-shell, the launcher, the release notes and the
 # licences, as <out dir>/ferrite-lodestone-alpha-<VERSION>-linux-<arch>.tar.gz
-# with a .sha256 file next to it.
-#
-# The checkout needs its submodules (git submodule update --init --recursive).
+# with a .sha256 file next to it. Lodestone's tools/pgo.py builds lode-shell twice, the
+# second time with a profile of the first loading saved pages; it needs the checkout's
+# submodules and `rustup component add llvm-tools`.
 #
 #   lodestone-alpha/build.sh <lodestone checkout> <out dir>
 set -eu
@@ -24,13 +24,13 @@ if git -C "$src" submodule status --recursive | grep -q '^[^ ]'; then
   exit 1
 fi
 
-(cd "$src" && cargo build --release --locked -p lode-shell)
+(cd "$src" && python3 tools/pgo.py)
 
 name="ferrite-lodestone-alpha-$version-linux-$(uname -m)"
 stage="$out/$name"
 rm -rf "$stage" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
 mkdir -p "$stage/lib" "$stage/licenses"
-install -m 0755 "$src/target/release/lode-shell" "$stage/lib/lode-shell"
+install -m 0755 "$src/target/pgo/lode-shell" "$stage/lib/lode-shell"
 install -m 0755 "$here/ferrite-lodestone-alpha" "$stage/ferrite-lodestone-alpha"
 install -m 0644 "$here/settings" "$here/start.html" "$stage/lib/"
 install -m 0644 "$here/RELEASE_NOTES.md" "$stage/README.md"

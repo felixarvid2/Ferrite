@@ -46,6 +46,7 @@ To remove it, delete the unpacked folder, `~/.config/ferrite-lodestone` and
   blocked.
 - **Downloads** go to `~/Downloads`, if there is such a folder, each after a question.
 - **Drawing on the graphics card,** or on the processor where that does not work.
+- **Built with a profile** of the engine loading saved pages, which makes it a few percent faster.
 - **AI agents** can drive the window with `--mcp` ([the tools](https://github.com/felixarvid2/Lodestone/blob/main/docs/MCP.md)).
 - **Many more sites work.** In Lodestone's own test on 50 live sites, 40 let a set task be done, such
   as finding an article, searching or putting a product in the cart. That was in development runs.
