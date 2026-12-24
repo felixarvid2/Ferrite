@@ -198,6 +198,15 @@ sleeping handed-over tab waking, controlled tabs not sleeping, private-window ta
   system UI font; internal pages and the New Tab page (logo, search, top-site
   icons) in Firefox colours, without the field-line decoration. Checked by
   screenshots in light and dark mode (toolbar, web page, New Tab, Settings).
+- Settings > Appearance > Colour (`color_theme`) offers eight tints besides the
+  default, combined with the light and dark themes (`color-themes-*.css`);
+  private and AI windows keep their own colours. Covered by unit tests
+  (settings, CSS variables, seed colour) and checked in the real browser:
+  green and orange in dark, pink in light (toolbar, tabs, Settings, New Tab),
+  a click on a swatch recolouring the toolbar and the page at once, the native
+  ⋮ menu taking the seed colour, a private window staying purple, "default"
+  giving exactly the old Firefox colours, and an unknown colour rejected. Not
+  checked: graphite and yellow by eye, AI windows with a colour.
 - Not checked: private and AI windows in the light theme, the vertical sidebar
   in this look, HiDPI.
 

@@ -273,6 +273,7 @@ window.ferrite = {
     state = s;
     document.documentElement.dataset.theme = s.theme === "light" ? "light"
       : s.theme === "system" && !matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark";
+    document.documentElement.dataset.color = s.color_theme;
     $("private-badge").hidden = !s.private;
     $("ai-badge").hidden = !s.ai_window;
     if (s.ai_window) document.documentElement.dataset.ai = ""; else delete document.documentElement.dataset.ai;

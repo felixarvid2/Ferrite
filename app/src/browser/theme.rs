@@ -33,11 +33,19 @@ pub fn apply_to_context(state: &State, ctx: Option<&RequestContext>) {
         Theme::Light => ColorVariant::LIGHT,
         Theme::System => ColorVariant::SYSTEM,
     };
+    // Seed of Chromium's menus and dialogs; `System` uses the dark accent.
+    // Ferrite-mcp has no colour themes.
+    let seed = if ferrite_mcp::edition::MCP_EDITION {
+        0
+    } else {
+        let dark = state.settings.theme != Theme::Light;
+        state.settings.color_theme.seed_argb(dark)
+    };
     let ctx = match ctx {
         Some(ctx) => Some(ctx.clone()),
         None => request_context_get_global_context(),
     };
     if let Some(ctx) = ctx {
-        ctx.set_chrome_color_scheme(variant, 0);
+        ctx.set_chrome_color_scheme(variant, seed);
     }
 }

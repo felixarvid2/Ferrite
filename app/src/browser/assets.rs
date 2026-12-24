@@ -1,6 +1,8 @@
 //! UI files compiled into the binary (from `ui/`). Set
 //! `FERRITE_UI_DIR` to serve them from disk instead while developing.
 
+use ferrite_core::color_theme::ColorTheme;
+
 macro_rules! ui_files {
     ($($name:literal),* $(,)?) => {
         const FILES: &[(&str, &[u8])] = &[
@@ -17,6 +19,8 @@ ui_files!(
     "common.js",
     "firefox-common.css",
     "firefox-chrome.css",
+    "color-themes-common.css",
+    "color-themes-chrome.css",
     "newtab.html",
     "history.html",
     "bookmarks.html",
@@ -53,21 +57,32 @@ pub fn mime_for(name: &str) -> &'static str {
 /// Look up a UI file by name (no directories allowed, except `fonts/`).
 ///
 /// Standard Ferrite looks like Firefox: its overlay stylesheets are appended to
-/// `common.css` and `chrome.css`. Ferrite-mcp keeps the Kladd look.
+/// `common.css` and `chrome.css`, followed by the colour themes. Ferrite-mcp
+/// keeps the Kladd look.
 pub fn get(name: &str) -> Option<Vec<u8>> {
     let mut bytes = raw(name)?;
     if !ferrite_mcp::edition::MCP_EDITION {
-        let overlay = match name {
-            "common.css" => Some("firefox-common.css"),
-            "chrome.css" => Some("firefox-chrome.css"),
-            _ => None,
-        };
-        if let Some(extra) = overlay.and_then(raw) {
-            bytes.push(b'\n');
-            bytes.extend_from_slice(&extra);
+        match name {
+            "common.css" => {
+                append(&mut bytes, raw("firefox-common.css"));
+                append(&mut bytes, Some(ColorTheme::css_vars().into_bytes()));
+                append(&mut bytes, raw("color-themes-common.css"));
+            }
+            "chrome.css" => {
+                append(&mut bytes, raw("firefox-chrome.css"));
+                append(&mut bytes, raw("color-themes-chrome.css"));
+            }
+            _ => {}
         }
     }
     Some(bytes)
+}
+
+fn append(bytes: &mut Vec<u8>, extra: Option<Vec<u8>>) {
+    if let Some(extra) = extra {
+        bytes.push(b'\n');
+        bytes.extend_from_slice(&extra);
+    }
 }
 
 fn raw(name: &str) -> Option<Vec<u8>> {
@@ -99,4 +114,18 @@ pub fn page_for_host(host: &str) -> Option<&'static str> {
         "about" => "about.html",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colour_themes_only_in_standard_ferrite() {
+        for name in ["common.css", "chrome.css"] {
+            let css = String::from_utf8(get(name).unwrap()).unwrap();
+            let themed = css.contains(":not([data-color=\"default\"])");
+            assert_eq!(themed, !ferrite_mcp::edition::MCP_EDITION, "{name}");
+        }
+    }
 }

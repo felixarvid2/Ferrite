@@ -44,13 +44,13 @@ html .hero .clock, html .hero .greet { display: none; }
 html .search input { height: 52px; border-radius: 8px; border: 0; background: var(--bg2); font-size: 15px;
   box-shadow: 0 3px 8px rgba(0,0,0,.08), 0 0 2px rgba(0,0,0,.15); }
 html .search input:focus, html .search input:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-:root:not([data-theme="light"]) .search input { background: #42414d; box-shadow: 0 3px 8px rgba(0,0,0,.25); }
+:root:not([data-theme="light"]) .search input { background: var(--bg3); box-shadow: 0 3px 8px rgba(0,0,0,.25); }
 html .tiles { gap: 8px 16px; margin-top: 40px; }
 html .tile { width: 96px; min-height: 0; padding: 6px 4px; background: none; box-shadow: none; border-radius: 8px; }
 html .tile:hover { background: var(--hover); transform: none; }
 html .tile .ic { width: 80px; height: 80px; border-radius: 8px; background: var(--bg2);
   box-shadow: 0 2px 6px rgba(0,0,0,.08), 0 0 2px rgba(0,0,0,.12); }
-:root:not([data-theme="light"]) .tile .ic { background: #42414d; }
+:root:not([data-theme="light"]) .tile .ic { background: var(--bg3); }
 html .tile .ic img.fav { width: 32px; height: 32px; }
 html .tile .ic .avatar { width: 80px; height: 80px; border-radius: 8px; }
 html .tile span.name { font-size: 12px; }

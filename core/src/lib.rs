@@ -3,6 +3,7 @@
 pub mod blocker;
 pub mod bookmarks;
 pub mod closed_tabs;
+pub mod color_theme;
 pub mod commands;
 pub mod db;
 pub mod downloads;

@@ -1,0 +1,21 @@
+/* Colour themes of the browser chrome in standard Ferrite, appended after
+   firefox-chrome.css by assets.rs: the Firefox greys tinted with the chosen
+   colour. "default", private and AI windows keep their colours. */
+:root[data-color]:not([data-color="default"]):not([data-private]):not([data-ai]) {
+  --accent: rgb(var(--tc-d)); --accent-ink: #15141a;
+  --frame: color-mix(in srgb, rgb(var(--tc-d)) 16%, #1c1b22);
+  --bar: color-mix(in srgb, rgb(var(--tc-d)) 10%, #2b2a33);
+  --field: color-mix(in srgb, rgb(var(--tc-d)) 8%, #1c1b22);
+  --field-hover: color-mix(in srgb, rgb(var(--tc-d)) 12%, #23222b);
+  --tab-sel: color-mix(in srgb, rgb(var(--tc-d)) 22%, #42414d);
+  --field-focus: color-mix(in srgb, rgb(var(--tc-d)) 22%, #42414d);
+}
+:root[data-theme="light"][data-color]:not([data-color="default"]):not([data-private]):not([data-ai]) {
+  --accent: rgb(var(--tc-l)); --accent-ink: #ffffff;
+  --frame: color-mix(in srgb, rgb(var(--tc-l)) 16%, #f0f0f4);
+  --bar: color-mix(in srgb, rgb(var(--tc-l)) 6%, #f9f9fb);
+  --field: color-mix(in srgb, rgb(var(--tc-l)) 10%, #f0f0f4);
+  --field-hover: color-mix(in srgb, rgb(var(--tc-l)) 14%, #e9e9ef);
+  --tab-sel: #ffffff;
+  --field-focus: #ffffff;
+}

@@ -1,0 +1,29 @@
+/* Colour themes of standard Ferrite (Settings > Appearance > Colour), appended
+   after firefox-common.css by assets.rs together with the per-colour
+   `--tc-d` / `--tc-l` triples. "default", private and AI keep their colours. */
+:root[data-color]:not([data-color="default"]):not([data-private]):not([data-ai]) {
+  --accent: rgb(var(--tc-d)); --accent-rgb: var(--tc-d); --accent-fg: #15141a;
+  --accent-soft: rgba(var(--tc-d),.14); --accent-ring: rgba(var(--tc-d),.7);
+  --link: rgb(var(--tc-d)); --select: rgba(var(--tc-d),.3);
+  --chrome: color-mix(in srgb, rgb(var(--tc-d)) 8%, #1c1b22);
+  --bg: color-mix(in srgb, rgb(var(--tc-d)) 6%, #1c1b22);
+  --bg2: color-mix(in srgb, rgb(var(--tc-d)) 8%, #2b2a33);
+  --bg3: color-mix(in srgb, rgb(var(--tc-d)) 10%, #42414d);
+}
+:root[data-theme="light"][data-color]:not([data-color="default"]):not([data-private]):not([data-ai]) {
+  --accent: rgb(var(--tc-l)); --accent-rgb: var(--tc-l); --accent-fg: #ffffff;
+  --accent-soft: rgba(var(--tc-l),.1); --accent-ring: rgba(var(--tc-l),.6);
+  --link: rgb(var(--tc-l)); --select: rgba(var(--tc-l),.2);
+  --chrome: color-mix(in srgb, rgb(var(--tc-l)) 10%, #f0f0f4);
+  --bg: color-mix(in srgb, rgb(var(--tc-l)) 6%, #f9f9fb);
+  --bg2: #ffffff;
+  --bg3: color-mix(in srgb, rgb(var(--tc-l)) 10%, #e8e8ee);
+}
+
+/* The colour picker on the Settings page. */
+.swatches { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; max-width: 340px; }
+.swatch { width: 28px; height: 28px; flex: none; padding: 0; border: 1px solid var(--hover); border-radius: 50%;
+  background: rgb(var(--tc-d)); cursor: pointer; }
+:root[data-theme="light"] .swatch { background: rgb(var(--tc-l)); }
+.swatch:focus-visible { outline: none; box-shadow: 0 0 0 4px var(--bg2), 0 0 0 6px var(--accent-ring); }
+.swatch[aria-checked="true"] { outline: 2px solid var(--fg); outline-offset: 2px; }

@@ -5,6 +5,8 @@ use std::path::Path;
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
+use crate::color_theme::ColorTheme;
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -25,6 +27,8 @@ pub enum StartupMode {
 #[serde(default)]
 pub struct Settings {
     pub theme: Theme,
+    /// Accent and tint of the UI (standard Ferrite only).
+    pub color_theme: ColorTheme,
     pub search_engine: String,
     pub custom_search_url: String,
     pub homepage: String,
@@ -75,6 +79,7 @@ impl Default for Settings {
             .unwrap_or_else(|| "Downloads".into());
         Settings {
             theme: Theme::Dark,
+            color_theme: ColorTheme::Default,
             search_engine: "google".into(),
             custom_search_url: String::new(),
             homepage: "ferrite://newtab/".into(),
@@ -263,6 +268,18 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.default_zoom_percent, 125);
         assert_eq!(s.startup, StartupMode::NewTab);
+    }
+
+    #[test]
+    fn color_theme() {
+        // Old files without the field still load.
+        let mut s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(s.color_theme, ColorTheme::Default);
+        s.apply_patch(&json!({"color_theme":"green"})).unwrap();
+        assert_eq!(s.color_theme, ColorTheme::Green);
+        let before = s.clone();
+        assert!(s.apply_patch(&json!({"color_theme":"neon"})).is_err());
+        assert_eq!(s, before);
     }
 
     #[test]

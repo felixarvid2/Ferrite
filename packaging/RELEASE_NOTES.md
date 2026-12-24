@@ -4,6 +4,19 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 <!-- security-update -->
 <!-- /security-update -->
 
+## New in 0.6.1
+
+- Colour themes: Settings > Appearance > Colour has nine colours (Default,
+  Blue, Green, Purple, Pink, Red, Orange, Yellow, Graphite). The colour tints
+  the tabs, toolbar, address bar and Ferrite's own pages in the dark and the
+  light theme, and Chromium's menus and dialogs follow it. It changes at once;
+  private and AI windows keep their own colours, and Default is the look of
+  0.6.0.
+- Security updates (a newer Chromium, RustSec fixes) are now checked for every
+  day and released automatically once the build, the tests and a smoke test in
+  the real browser pass.
+- Android: no changes besides the version number.
+
 ## New in 0.6.0
 
 - Zoom a fullscreen video and keep the zoom, like "pinch to zoom" in the
