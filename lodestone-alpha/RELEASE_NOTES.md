@@ -37,13 +37,14 @@ To remove it, delete the unpacked folder, `~/.config/ferrite-lodestone` and
 
 - **Pages run their scripts,** on Lodestone's own JavaScript engine, and always in a sandbox: each
   tab has a renderer process that can open no file, no network connection and no other program.
-  Frames from other sites get processes of their own (up to four per page). The network runs in
+  Frames from other origins get processes of their own (up to eight per page). The network runs in
   separate processes.
-- **Tabs, an address bar, search, history, find and zoom.**
+- **Tabs, an address bar, search, history, find and zoom.** Ctrl+Z and Ctrl+Y undo and redo in text
+  fields.
 - **Settings of its own** in `~/.config/ferrite-lodestone/settings`: scripts, kept cookies, fonts,
   the graphics card and the download folder.
-- **Cookies** are kept in memory, or between runs if you turn that on. Third-party cookies are
-  blocked.
+- **Cookies** are kept in memory, or between runs if you turn that on. A site's own hosts share its
+  login (`shop.example.org` and `account.example.org`). Third-party cookies are blocked.
 - **Downloads** go to `~/Downloads`, if there is such a folder, each after a question.
 - **Drawing on the graphics card,** or on the processor where that does not work.
 - **Built with a profile** of the engine loading saved pages, which makes it a few percent faster.
