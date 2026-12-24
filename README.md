@@ -266,7 +266,8 @@ sudo apt install ./dist/ferrite_0.1.0_amd64.deb
 - **Automatic updates**: release `.deb` packages (0.5.1 and later) add Ferrite's
   signed apt repository, so `apt upgrade` and Ubuntu's unattended upgrades keep
   Ferrite up to date. Security updates (newer Chromium, RustSec fixes) are
-  prepared and tested every week as a pull request; merging it releases them.
+  checked for every day, tested (build, tests, a smoke test in the real browser)
+  and then released automatically.
   See [docs/UPDATES.md](docs/UPDATES.md).
 
 ## Profiles & data locations
