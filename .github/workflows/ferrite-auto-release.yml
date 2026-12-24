@@ -1,18 +1,28 @@
 name: ferrite-auto-release
 
-# Publishes a security update once a person has merged its pull request
-# (prepared by ferrite-security-updates.yml on a security-update/<version>
-# branch): Ferrite for amd64 and arm64, then the Android APK and Ferrite-mcp.
-# Other pushes to main do nothing here; normal releases are still started by
-# hand (ferrite-release.yml, ferrite-android.yml). A manual run, or a pull
-# request that changes this file, builds the same chain without publishing
-# anything (a test of the release path).
+# Publishes a security update: Ferrite for amd64 and arm64, then the Android
+# APK and Ferrite-mcp. ferrite-security-updates.yml calls it (workflow_call)
+# right after it has pushed a tested update to main. It also runs when a person
+# merges a security-update/<version> pull request, which that workflow opens
+# instead when it could not push to main. Other pushes to main do nothing here;
+# normal releases are still started by hand (ferrite-release.yml,
+# ferrite-android.yml). A manual run, or a pull request that changes this file,
+# builds the same chain without publishing anything (a test of the release path).
 
 on:
   push:
     branches: [main]
     paths: [Cargo.toml]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "The commit to release"
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: true
   pull_request:
     paths: [".github/workflows/ferrite-auto-release.yml"]
 
@@ -33,9 +43,12 @@ jobs:
       startsWith(github.event.head_commit.message, 'Security update ')
     runs-on: ubuntu-24.04
     outputs:
-      sha: ${{ github.sha }}
+      sha: ${{ inputs.ref || github.sha }}
+      # A push (a merged pull request) or a call from ferrite-security-updates
+      # publishes; manual and pull request runs only build.
+      publish: ${{ github.event_name == 'push' || inputs.publish == true }}
     steps:
-      - run: echo "Releasing security update from ${{ github.sha }}"
+      - run: echo "Releasing security update from ${{ inputs.ref || github.sha }}"
 
   release:
     needs: check
@@ -44,7 +57,7 @@ jobs:
     uses: ./.github/workflows/ferrite-release.yml
     with:
       edition: standard
-      publish: ${{ github.event_name == 'push' }}
+      publish: ${{ needs.check.outputs.publish == 'true' }}
       ref: ${{ needs.check.outputs.sha }}
     secrets: inherit
 
@@ -54,7 +67,7 @@ jobs:
       contents: write
     uses: ./.github/workflows/ferrite-android.yml
     with:
-      publish: ${{ github.event_name == 'push' }}
+      publish: ${{ needs.check.outputs.publish == 'true' }}
       ref: ${{ needs.check.outputs.sha }}
     secrets: inherit
 
@@ -65,6 +78,6 @@ jobs:
     uses: ./.github/workflows/ferrite-release.yml
     with:
       edition: mcp
-      publish: ${{ github.event_name == 'push' }}
+      publish: ${{ needs.check.outputs.publish == 'true' }}
       ref: ${{ needs.check.outputs.sha }}
     secrets: inherit

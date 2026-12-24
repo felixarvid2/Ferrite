@@ -31,9 +31,9 @@ release from the two newest releases of the edition
 signed with the secret `APT_SIGNING_KEY`; without it releases still work but
 the packages do not install the repository.
 
-## Security updates: prepared every week, approved by a person
+## Security updates: checked every day, released automatically
 
-`.github/workflows/ferrite-security-updates.yml` runs on Mondays:
+`.github/workflows/ferrite-security-updates.yml` runs every day (04:17 UTC):
 
 1. `scripts/security-update.sh` checks crates.io for a newer `cef` crate (a
    newer Chromium) and `cargo audit` for RustSec advisories in the desktop
@@ -41,16 +41,24 @@ the packages do not install the repository.
 2. fmt, clippy and tests (Ferrite and Ferrite-mcp), the Android library's tests
    and a smoke test in the real browser under Xvfb (`scripts/ci-smoke.sh`) run
    on the result;
-3. if everything passes, it opens the pull request "Security update X.Y.Z" from
-   the branch `security-update/X.Y.Z` (or an issue linking the branch if Actions
-   may not open pull requests: Settings > Actions > General > "Allow GitHub
-   Actions to create and approve pull requests").
+3. if everything passes, it pushes the commit "Security update X.Y.Z" to `main`
+   and calls `ferrite-auto-release.yml`, which publishes Ferrite (amd64, arm64),
+   the APK and Ferrite-mcp; apt then delivers them.
 
-Merging that pull request is the only manual step: `ferrite-auto-release.yml`
-then publishes Ferrite (amd64, arm64), the APK and Ferrite-mcp, and apt delivers
-them. A Chromium version that breaks the build or the tests stops at step 2 and
-GitHub e-mails the failed run instead. Manual runs: `dry_run` (check and test
-only) and `force` (prepare a release without findings).
+Nobody has to approve anything. A Chromium version that breaks the build or the
+tests stops at step 2 and GitHub e-mails the failed run instead; nothing is
+pushed or released. If `main` changed while the run was testing, it does not
+push (the tests ran on the old `main`): it opens the pull request "Security
+update X.Y.Z" from the branch `security-update/X.Y.Z` instead (or an issue
+linking the branch if Actions may not open pull requests: Settings > Actions >
+General > "Allow GitHub Actions to create and approve pull requests"), and
+merging it releases. The next day's run also picks the update up again.
+
+The workflow's push uses the workflow token, which starts no other workflow:
+`ferrite-ci.yml` does not run on that commit (step 2 is the same checks), and
+`ferrite-auto-release.yml` runs only through the call in step 3, so a release is
+built once. Manual runs: `dry_run` (check and test only) and `force` (release
+without findings).
 
 Not included: the private H.264 build (needs a matching codec CEF, see
 `docs/CODECS.md`) and the uBlock Origin scriptlets (`scripts/update-adblock-resources.sh`).

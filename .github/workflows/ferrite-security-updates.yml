@@ -1,28 +1,34 @@
 name: ferrite-security-updates
 
-# Weekly security updates, prepared automatically and approved by a person:
+# Daily security updates, released automatically:
 #   1. scripts/security-update.sh looks for a newer Chromium (`cef` crate) and
 #      for Rust crates with RustSec advisories, applies them and bumps the patch
 #      version;
 #   2. the same checks as CI run on the result (fmt, clippy, tests for Ferrite
 #      and Ferrite-mcp, the Android library's tests, and a smoke test in the
 #      real browser under Xvfb);
-#   3. only if all of that passes, the change goes to the branch
-#      security-update/<version> with a pull request (or, if Actions may not open
-#      pull requests in this repository, an issue linking the branch).
-# Merging that pull request releases it (ferrite-auto-release.yml): Ferrite
-# (amd64 + arm64), the Android APK and Ferrite-mcp; installed .deb packages then
-# update through apt (docs/UPDATES.md). A failing step stops everything (GitHub
-# e-mails the repository owner about failed scheduled runs).
+#   3. only if all of that passes, the commit "Security update <version>" is
+#      pushed to main, and ferrite-auto-release.yml publishes Ferrite (amd64 +
+#      arm64), the Android APK and Ferrite-mcp; installed .deb packages then
+#      update through apt (docs/UPDATES.md).
+# If main moved while this ran, nothing is pushed: the change goes to the branch
+# security-update/<version> with a pull request instead (or an issue linking the
+# branch, if Actions may not open pull requests here), and merging it releases.
+# A failing step stops everything (GitHub e-mails the repository owner about
+# failed scheduled runs).
 #
-# Manual runs: dry_run=true does steps 1-2 only; force=true prepares a release
-# even without findings (e.g. to ship the apt repository for the first time).
+# A push with the workflow token starts no other workflow, so neither
+# ferrite-ci.yml nor ferrite-auto-release.yml's push trigger runs for it; step 2
+# is the CI, and the release job below calls ferrite-auto-release.yml itself.
+#
+# Manual runs: dry_run=true does steps 1-2 only; force=true releases even
+# without findings (e.g. to ship the apt repository for the first time).
 # A pull request that changes this workflow or its scripts runs it as
 # dry_run + force, to test it.
 
 on:
   schedule:
-    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+    - cron: "17 4 * * *" # daily, 04:17 UTC
   pull_request:
     paths:
       - ".github/workflows/ferrite-security-updates.yml"
@@ -32,11 +38,11 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Check and test only: no branch, no pull request"
+        description: "Check and test only: nothing is pushed or released"
         type: boolean
         default: false
       force:
-        description: "Prepare a release even if nothing needs updating"
+        description: "Release even if nothing needs updating"
         type: boolean
         default: false
 
@@ -63,8 +69,10 @@ jobs:
     outputs:
       changed: ${{ steps.update.outputs.changed }}
       version: ${{ steps.update.outputs.version }}
+      pushed: ${{ steps.push.outputs.pushed }}
+      sha: ${{ steps.push.outputs.sha }}
     steps:
-      - name: Only main may open a pull request
+      - name: Only main may release
         if: github.ref != 'refs/heads/main' && env.DRY_RUN != 'true'
         run: echo "Run with dry_run=true on other branches." && exit 1
 
@@ -128,18 +136,39 @@ jobs:
           path: ${{ runner.temp }}/smoke*.png
           if-no-files-found: ignore
 
-      - name: Pull request
+      - name: Commit
         if: steps.update.outputs.changed == 'true' && env.DRY_RUN != 'true'
+        env:
+          VERSION: ${{ steps.update.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A app/Cargo.toml scripts/cef-version.sh Cargo.toml Cargo.lock android/gradle.properties android/rust/Cargo.lock packaging/RELEASE_NOTES.md packaging/RELEASE_NOTES-mcp.md
+          git commit -q -m "Security update $VERSION" -m "Prepared, tested and released by ferrite-security-updates: newer Chromium and/or crates with RustSec fixes."
+
+      # A plain (non-force) push: it is refused if main moved since the checkout,
+      # because the tests above ran on the old main.
+      - name: Push to main
+        id: push
+        if: steps.update.outputs.changed == 'true' && env.DRY_RUN != 'true'
+        run: |
+          if git push origin HEAD:refs/heads/main; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            echo "Pushed $(git rev-parse --short HEAD) to main; the release job publishes it." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            echo "main moved during this run: opening a pull request instead." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Pull request (main moved)
+        if: steps.push.outputs.pushed == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.update.outputs.version }}
         run: |
           branch="security-update/$VERSION"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$branch"
-          git add -A app/Cargo.toml scripts/cef-version.sh Cargo.toml Cargo.lock android/gradle.properties android/rust/Cargo.lock packaging/RELEASE_NOTES.md packaging/RELEASE_NOTES-mcp.md
-          git commit -q -m "Security update $VERSION" -m "Prepared by ferrite-security-updates: newer Chromium and/or crates with RustSec fixes."
           git push -f origin "$branch"
           {
             cat "$RUNNER_TEMP/security-update.md"
@@ -162,3 +191,14 @@ jobs:
           echo >> body.md
           echo "Open the pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1" >> body.md
           gh issue create --title "Security update $VERSION is ready" --body-file body.md
+
+  release:
+    needs: update
+    if: needs.update.outputs.pushed == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ferrite-auto-release.yml
+    with:
+      ref: ${{ needs.update.outputs.sha }}
+      publish: true
+    secrets: inherit
