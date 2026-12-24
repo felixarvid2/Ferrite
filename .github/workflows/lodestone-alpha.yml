@@ -2,7 +2,7 @@ name: lodestone-alpha
 
 # Ferrite Lodestone alpha (lodestone-alpha/README.md): Lodestone's lode-shell at
 # the commit in lodestone-alpha/LODESTONE_REV, bundled as a separate experimental
-# download for Linux x86_64. It is not Ferrite: no CEF, no sandbox, no JavaScript.
+# download for Linux x86_64. It is not Ferrite: no CEF, and a profile of its own.
 #
 # Pull requests that change it build and smoke-test the bundle. A manual run does
 # the same and uploads it as an artifact; with publish=true it also creates the
@@ -48,7 +48,7 @@ jobs:
           repository: felixarvid2/Lodestone
           ref: ${{ steps.pin.outputs.rev }}
           path: lodestone-src
-          submodules: true
+          submodules: recursive
           persist-credentials: false
       - name: Install the toolchain from Lodestone's rust-toolchain.toml
         working-directory: lodestone-src
@@ -65,11 +65,15 @@ jobs:
           key: lodestone-alpha-${{ runner.os }}-${{ steps.pin.outputs.rev }}
       - name: Build the bundle
         run: lodestone-alpha/build.sh lodestone-src dist
+      # As a user who did not exist before, from the archive that is published.
       - name: Smoke test
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xauth libxkbcommon-x11-0
-          lodestone-alpha/smoke-test.sh dist/ferrite-lodestone-alpha-*-linux-x86_64
+          sudo useradd --create-home fresh
+          sudo cp dist/*.tar.gz lodestone-alpha/smoke-test.sh lodestone-alpha/smoke.py /home/fresh/
+          sudo chown fresh: /home/fresh/*
+          sudo -i -u fresh sh -euc 'tar xzf ferrite-lodestone-alpha-*.tar.gz && ./smoke-test.sh ferrite-lodestone-alpha-*-linux-x86_64'
       - uses: actions/upload-artifact@v4
         with:
           name: ferrite-lodestone-alpha

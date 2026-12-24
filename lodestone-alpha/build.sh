@@ -17,6 +17,12 @@ version=$(cat "$here/VERSION")
 rev=$(cat "$here/LODESTONE_REV")
 actual=$(git -C "$src" rev-parse HEAD)
 [ "$actual" = "$rev" ] || { echo "the checkout is at $actual, LODESTONE_REV is $rev" >&2; exit 1; }
+engine="$src/third_party/javascript-lodestone"
+[ -f "$engine/Cargo.toml" ] || { echo "the submodules are missing: git submodule update --init --recursive" >&2; exit 1; }
+if git -C "$src" submodule status --recursive | grep -q '^[^ ]'; then
+  echo "a submodule is not at the commit that $rev pins" >&2
+  exit 1
+fi
 
 (cd "$src" && python3 tools/pgo.py)
 
@@ -26,18 +32,22 @@ rm -rf "$stage" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
 mkdir -p "$stage/lib" "$stage/licenses"
 install -m 0755 "$src/target/pgo/lode-shell" "$stage/lib/lode-shell"
 install -m 0755 "$here/ferrite-lodestone-alpha" "$stage/ferrite-lodestone-alpha"
+install -m 0644 "$here/settings" "$here/start.html" "$stage/lib/"
 install -m 0644 "$here/RELEASE_NOTES.md" "$stage/README.md"
+install -m 0644 "$here/VERSION" "$stage/VERSION"
 echo "$rev" > "$stage/LODESTONE_REV"
 install -m 0644 "$here/../LICENSE" "$stage/licenses/Ferrite-LICENSE"
 install -m 0644 "$src/LICENSE-MIT" "$stage/licenses/Lodestone-LICENSE-MIT"
 install -m 0644 "$src/LICENSE-APACHE" "$stage/licenses/Lodestone-LICENSE-APACHE"
-install -m 0644 "$src/third_party/javascript-lodestone/LICENSE" "$stage/licenses/JavaScript-lodestone-LICENSE"
-install -m 0644 "$src/third_party/javascript-lodestone/NOTICE" "$stage/licenses/JavaScript-lodestone-NOTICE"
-mkdir "$stage/licenses/JavaScript-lodestone"
-install -m 0644 "$src/third_party/javascript-lodestone/LICENSES/"* "$stage/licenses/JavaScript-lodestone/"
-install -m 0644 "$src/crates/lode-js/src/dom/web/intl/LICENSE-CLDR" "$stage/licenses/CLDR-LICENSE"
-for font in DejaVu Liberation Noto OpenSans; do
-  install -m 0644 "$src/crates/lode-text/fonts/LICENSE-$font.txt" "$stage/licenses/$font-fonts.txt"
+for font in "$src"/crates/lode-text/fonts/LICENSE-*.txt; do
+  name_of=${font##*/LICENSE-}
+  install -m 0644 "$font" "$stage/licenses/${name_of%.txt}-fonts.txt"
+done
+install -m 0644 "$src/crates/lode-js/src/dom/web/intl/LICENSE-CLDR" "$stage/licenses/CLDR.txt"
+install -m 0644 "$engine/LICENSE" "$stage/licenses/JavaScript-lodestone-LICENSE"
+install -m 0644 "$engine/NOTICE" "$stage/licenses/JavaScript-lodestone-NOTICE"
+for text in "$engine"/LICENSES/*.txt; do
+  install -m 0644 "$text" "$stage/licenses/JavaScript-lodestone-${text##*/}"
 done
 # Every crate compiled into lode-shell on this platform, with its licence.
 (cd "$src" && cargo metadata --locked --format-version 1 \

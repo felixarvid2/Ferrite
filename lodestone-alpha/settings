@@ -1,0 +1,19 @@
+# Settings of the Ferrite Lodestone alpha, read at each start. Ferrite has its own.
+
+# Run the scripts of pages (in the sandboxed renderer): yes or no.
+javascript = yes
+
+# Keep cookies, and with them logins, between runs: yes or no. With no they are in
+# memory until the window closes.
+keep_cookies = no
+
+# Use the fonts in /usr/share/fonts besides the bundled ones: yes or no.
+system_fonts = yes
+
+# Draw with the graphics card, or the processor where that fails: yes. Only the
+# processor: no.
+gpu = yes
+
+# The folder that downloads are saved in, each after a question; off for none. It has
+# to exist. The default is Downloads in the home folder.
+#downloads = ~/Downloads

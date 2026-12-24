@@ -115,7 +115,7 @@ and downloads. One APK, no Proton Pass, no extensions. CI: `.github/workflows/fe
 
 [lodestone-alpha/](lodestone-alpha/README.md) is a separate, experimental download that shows pages
 with [Lodestone](https://github.com/felixarvid2/Lodestone), an independent engine in Rust, instead of
-Chromium: one page per window, no JavaScript, no sandbox. It is released as the prerelease
+Chromium: tabs with scripts, each in a sandboxed renderer, and a profile of its own. It is released as the prerelease
 `lodestone-alpha-v<version>` and is not part of Ferrite's packages or updates; Ferrite keeps CEF.
 CI: `.github/workflows/lodestone-alpha.yml`.
 
