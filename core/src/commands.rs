@@ -35,6 +35,8 @@ pub enum Command {
     Home,
     NextTab,
     PrevTab,
+    /// Show the workspace at this place in the list (0-based).
+    SelectWorkspace(usize),
     /// Select tab by index (0-based); `SelectLastTab` for Ctrl+9.
     SelectTab(usize),
     SelectLastTab,
@@ -115,6 +117,9 @@ pub fn match_shortcut(key_code: i32, modifiers: u32) -> Option<Command> {
             SelectTab((k - key('1')) as usize)
         }
         (x, k) if x == p && k == key('9') => SelectLastTab,
+        (x, k) if x == p | ALT && (key('1')..=key('9')).contains(&k) => {
+            SelectWorkspace((k - key('1')) as usize)
+        }
         (x, k) if x == p && k == key('F') => Find,
         (x, k) if x == p && k == key('G') => FindNext,
         (0, VK_F3) => FindNext,
@@ -197,6 +202,10 @@ mod tests {
             Some(Command::SelectLastTab)
         );
         assert_eq!(match_shortcut(VK_LEFT, ALT), Some(Command::Back));
+        assert_eq!(
+            match_shortcut(k('2'), PRIMARY | ALT),
+            Some(Command::SelectWorkspace(1))
+        );
         assert_eq!(
             match_shortcut(k('A'), PRIMARY | SHIFT),
             Some(Command::AskAgent)

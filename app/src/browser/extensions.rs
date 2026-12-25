@@ -83,10 +83,31 @@ pub fn offered(private: bool, ai: bool) -> bool {
     !ferrite_mcp::edition::MCP_EDITION && !private && !ai
 }
 
-pub fn has_extensions(s: &State, win: WinId) -> bool {
+/// Whether the window offers them now: not while it shows a workspace with
+/// its own logins, where they do not run.
+pub fn shown(s: &State, win: WinId) -> bool {
+    s.windows.get(&win).is_some_and(|w| {
+        offered(w.private, w.ai.is_some()) && !super::workspaces::own_logins(s, w.workspace)
+    })
+}
+
+/// Whether the window may have tabs that extensions know of, now or in a
+/// workspace that is not shown.
+pub fn serves(s: &State, win: WinId) -> bool {
     s.windows
         .get(&win)
         .is_some_and(|w| !w.closing && offered(w.private, w.ai.is_some()))
+}
+
+/// Where a page opened for an extension belongs, if not in the workspace that
+/// is shown: extensions live in the profile's own logins.
+pub fn place(s: &State, win: WinId) -> Option<u32> {
+    let shown = s.windows.get(&win)?.workspace;
+    super::workspaces::own_logins(s, shown).then_some(ferrite_core::workspaces::DEFAULT_ID)
+}
+
+pub fn has_extensions(s: &State, win: WinId) -> bool {
+    shown(s, win) && s.windows.get(&win).is_some_and(|w| !w.closing)
 }
 
 // ------------------------------------------------------------- the list ----
@@ -640,11 +661,16 @@ pub fn manager_link(s: &mut State, url: &str) {
     if !own_page && !may_open(url, "") {
         return;
     }
-    let last = s.last_window_focus.filter(|w| has_extensions(s, *w));
-    let any = s.windows.keys().copied().find(|w| has_extensions(s, *w));
+    let usable = |w: &WinId| serves(s, *w);
+    let last = s.last_window_focus.filter(usable);
+    let any = s.windows.keys().copied().find(usable);
     match last.or(any) {
         Some(win) => {
-            tabs::new_tab(s, win, url, tabs::NewTab::foreground());
+            let opts = tabs::NewTab {
+                workspace: place(s, win),
+                ..Default::default()
+            };
+            tabs::new_tab(s, win, url, opts);
             window::raise(s, win);
         }
         None => {

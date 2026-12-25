@@ -235,6 +235,35 @@ wrap_client! {
         fn focus_handler(&self) -> Option<FocusHandler> {
             Some(FerriteFocus::new())
         }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            (self.kind == ClientKind::Content).then(FerriteDialogs::new)
+        }
+    }
+}
+
+wrap_jsdialog_handler! {
+    struct FerriteDialogs;
+
+    impl JsdialogHandler {
+        /// "Leave site?": Chromium's own dialog answers for a single tab. A
+        /// closing window has been asked about as a whole (see `confirm`).
+        fn on_before_unload_dialog(&self, browser: Option<&mut Browser>, _message_text: Option<&CefString>, _is_reload: ::std::os::raw::c_int, callback: Option<&mut JsdialogCallback>) -> ::std::os::raw::c_int {
+            let id = id_of(&browser);
+            // (A tab that is gone went with its window.)
+            let asked = super::with_state(|s| {
+                s.tab_of_browser(id)
+                    .and_then(|t| s.tabs.get(&t))
+                    .and_then(|t| s.windows.get(&t.win))
+                    .is_none_or(|w| w.close_approved || w.closing)
+            });
+            match (asked, callback) {
+                (Some(true), Some(callback)) => {
+                    callback.cont(1, None);
+                    1
+                }
+                _ => 0,
+            }
+        }
     }
 }
 
@@ -648,6 +677,21 @@ wrap_request_handler! {
                 tracing::warn!("blocked navigation of an AI-controlled tab to {target}");
                 return 1;
             }
+            // What is installed from the store would run in that workspace's
+            // own profile, where extensions have no place.
+            if is_main
+                && ferrite_mcp::policy::is_store_url(&target)
+                && browser.as_deref().is_some_and(super::workspaces::is_own_context)
+            {
+                let id = id_of(&browser);
+                later(move |s| {
+                    if let Some(win) = s.win_of_browser(id) {
+                        let text = "Extensions are not available in workspaces with their own logins";
+                        s.ui_call(win, "toast", &serde_json::json!(text));
+                    }
+                });
+                return 1;
+            }
             if let (true, Some(browser)) = (is_main, browser) {
                 reset_blocked(browser.identifier());
                 if target.starts_with("http") {
@@ -693,12 +737,13 @@ wrap_request_handler! {
                     let private = s.win_of_browser(browser_id).is_some_and(|w| s.is_private(w));
                     let ai = s.tab_of_browser(browser_id).and_then(|t| s.ai_owner(t));
                     let opener = s.tab_of_browser(browser_id);
-                    let win = window::open_window(s, window::WindowInit { private, ai, ..window::WindowInit::normal(vec![url]) });
+                    let workspace = window::workspace_of(s, opener);
+                    let win = window::open_window(s, window::WindowInit { private, ai, workspace, ..window::WindowInit::normal(vec![url]) });
                     if let (Some(who), Some(win)) = (ai, win) {
                         super::mcp::own_all_tabs(s, who, win);
                     }
                     if let (Some(opener), Some(win)) = (opener, win) {
-                        for tab in s.windows.get(&win).map(|w| w.tabs.clone()).unwrap_or_default() {
+                        for tab in s.windows.get(&win).map(|w| w.all_tabs()).unwrap_or_default() {
                             super::mcp::opened_from(s, opener, tab);
                         }
                     }
@@ -762,8 +807,13 @@ wrap_request_handler! {
         ) {
             tracing::warn!("render process terminated: {status:?} ({error_code})");
             let browser_id = id_of(&browser);
+            let host = browser.and_then(|b| b.host());
             later(move |s| match s.browsers.get(&browser_id).copied() {
                 Some(BrowserRef::Tab(tab)) => {
+                    let closing = s.tabs.get(&tab).and_then(|t| s.windows.get(&t.win)).is_none_or(|w| w.closing);
+                    if let (true, Some(host)) = (closing, host) {
+                        later(move |_| host.close_browser(1));
+                    }
                     if let Some(t) = s.tabs.get_mut(&tab) {
                         t.crashed = true;
                         t.loading = false;
@@ -783,7 +833,12 @@ wrap_request_handler! {
                     }
                 }
                 Some(BrowserRef::Extension(_)) => super::extensions::close_popup(s),
-                None => {}
+                // Left over from a closed window (see `confirm::end_hung`).
+                None => {
+                    if let Some(host) = host {
+                        later(move |_| host.close_browser(1));
+                    }
+                }
             });
         }
     }
@@ -836,7 +891,12 @@ wrap_keyboard_handler! {
                 let (key, modifiers) = (event.windows_key_code, event.modifiers);
                 return (offered && super::extension_hub::key(browser_id, key, modifiers)) as i32;
             };
-            let _ = self.kind;
+            if let commands::Command::SelectWorkspace(i) = command {
+                let count = super::workspaces::COUNT.load(Ordering::Relaxed);
+                if count < 2 || i >= count {
+                    return 0; // no such workspace: the key belongs to the page
+                }
+            }
             if command == commands::Command::AskAgent && !super::agent::here() {
                 return 0; // no agent: the key belongs to the page
             }

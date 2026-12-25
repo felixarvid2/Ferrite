@@ -360,7 +360,7 @@ pub fn own_all_tabs(s: &mut State, who: Who, win: WinId) {
     let ids: Vec<TabId> = s
         .windows
         .get(&win)
-        .map(|w| w.tabs.clone())
+        .map(|w| w.all_tabs())
         .unwrap_or_default();
     for id in ids {
         if let Some(t) = s.tabs.get_mut(&id) {
@@ -830,6 +830,10 @@ fn activate(who: Who, tab: TabId) -> Result<(), String> {
                 return Err("the user is looking at another tab now; ask the user to go to this one, or use snapshot".into());
             }
         }
+        let parked = s.windows.get(&win).is_some_and(|w| !w.tabs.contains(&tab));
+        if parked {
+            return Err("the user has this tab in another workspace; ask the user to go there, or use snapshot".into());
+        }
         tabs::activate(s, win, tab);
         Ok::<_, String>(())
     })??;
@@ -945,7 +949,7 @@ fn list_tabs(who: Who, nonce: &str) -> Result<ToolOutput, String> {
         who.may_act(s)?;
         let mut rows = Vec::new();
         for w in s.windows.values().filter(|w| !w.private && !w.closing) {
-            for id in &w.tabs {
+            for id in &w.all_tabs() {
                 if check(s, who, *id).is_err() {
                     continue;
                 }

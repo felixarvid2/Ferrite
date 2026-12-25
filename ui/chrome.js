@@ -59,11 +59,24 @@ function favicon(url, pageUrl) {
   return img;
 }
 
+// Group headers, by group id.
+const headers = new Map();
+
 function renderTabs() {
   const box = $("tabs");
-  const existing = new Map([...box.children].map(c => [Number(c.dataset.id), c]));
+  const existing = new Map([...box.querySelectorAll(".tab")].map(c => [Number(c.dataset.id), c]));
+  const groups = new Map((state.groups || []).map(g => [g.id, g]));
   const order = [];
+  let previous = null;
   for (const t of state.tabs) {
+    const group = groups.get(t.group);
+    if (group && group.id !== previous) {
+      let head = headers.get(group.id);
+      if (!head) headers.set(group.id, head = makeHeader(group.id));
+      paintHeader(head, group);
+      order.push(head);
+    }
+    previous = group ? group.id : null;
     let node = existing.get(t.id);
     if (!node) node = makeTab(t.id);
     existing.delete(t.id);
@@ -71,6 +84,9 @@ function renderTabs() {
     node.classList.toggle("pinned", t.pinned);
     node.classList.toggle("closing", t.closing);
     node.classList.toggle("sleeping", !!t.sleeping);
+    node.classList.toggle("grouped", !!group);
+    if (group) node.dataset.c = group.color; else delete node.dataset.c;
+    node.hidden = !!(group && group.collapsed);
     let host = ""; try { host = new URL(t.url).hostname.replace(/^www\./, ""); } catch (_) {}
     const title = t.title || (t.url === "ferrite://newtab/" ? "New Tab" : host || t.url) || "New Tab";
     node.title = title;
@@ -86,11 +102,58 @@ function renderTabs() {
     node.classList.toggle("ai", !!t.ai);
     order.push(node);
   }
-  for (const n of existing.values()) n.remove();
+  for (const n of [...box.children]) if (!order.includes(n)) n.remove();
+  for (const id of headers.keys()) if (!groups.has(id)) headers.delete(id);
   order.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
 }
 
+function makeHeader(id) {
+  const n = el("button", "group-head");
+  n.dataset.group = id;
+  n.draggable = true;
+  n.append(el("span", "group-name"), el("span", "group-count"));
+  n.addEventListener("click", () => api("group_toggle", { group: id }));
+  n.addEventListener("contextmenu", e => { e.preventDefault(); api("group_menu", { group: id, x: Math.round(e.clientX), y: Math.round(e.clientY) }); });
+  n.addEventListener("dblclick", e => { e.preventDefault(); e.stopPropagation(); });
+  n.addEventListener("dragstart", e => { dragGroup = id; startDrag(e, "g" + id); });
+  n.addEventListener("dragend", endDrag);
+  n.addEventListener("dragover", e => {
+    if (dragId == null) return;
+    e.preventDefault();
+    mark(n, before(e, n));
+  });
+  n.addEventListener("drop", e => {
+    e.preventDefault();
+    if (dragId == null) return;
+    // The first half is in front of the group, the second its first place.
+    const rest = state.tabs.filter(t => t.id !== dragId);
+    const first = rest.findIndex(t => t.group === id);
+    if (first >= 0) api("move_tab", { tab: dragId, index: first, group: before(e, n) ? null : id });
+    clearDrop();
+  });
+  return n;
+}
+function paintHeader(n, g) {
+  const count = state.tabs.filter(t => t.group === g.id).length;
+  n.dataset.c = g.color;
+  n.classList.toggle("collapsed", g.collapsed);
+  n.classList.toggle("unnamed", !g.name);
+  n.setAttribute("aria-expanded", String(!g.collapsed));
+  n.title = `${g.name || "Unnamed group"}: ${count} tab${count === 1 ? "" : "s"}. Click to ${g.collapsed ? "expand" : "collapse"}, right-click for more.`;
+  n.querySelector(".group-name").textContent = g.name;
+  n.querySelector(".group-count").textContent = g.collapsed ? count : "";
+}
+
+// Dragging a tab, or a group by its header.
 let dragId = null;
+let dragGroup = null;
+function startDrag(e, data) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", data); }
+function endDrag() { dragId = null; dragGroup = null; clearDrop(); }
+function before(e, n) {
+  const r = n.getBoundingClientRect();
+  return SIDE ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2;
+}
+function mark(n, first) { clearDrop(); n.classList.add(first ? "drag-over-left" : "drag-over-right"); }
 function makeTab(id) {
   const n = el("div", "tab");
   n.dataset.id = id;
@@ -102,31 +165,126 @@ function makeTab(id) {
   close.title = "Close tab (Ctrl+W)";
   close.innerHTML = '<svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg>';
   close.addEventListener("click", e => { e.stopPropagation(); api("close_tab", { tab: id }); });
-  n.append(close);
+  n.append(close, el("span", "tab-group"));
   n.addEventListener("mousedown", e => { if (e.button === 0) api("activate_tab", { tab: id }); });
   n.addEventListener("auxclick", e => { if (e.button === 1) { e.preventDefault(); api("close_tab", { tab: id }); } });
   n.addEventListener("contextmenu", e => { e.preventDefault(); api("tab_menu", { tab: id, x: Math.round(e.clientX), y: Math.round(e.clientY) }); });
   n.addEventListener("dblclick", e => e.preventDefault());
-  n.addEventListener("dragstart", e => { dragId = id; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(id)); });
-  n.addEventListener("dragend", () => { dragId = null; clearDrop(); });
+  n.addEventListener("dragstart", e => { dragId = id; startDrag(e, String(id)); });
+  n.addEventListener("dragend", endDrag);
   n.addEventListener("dragover", e => {
-    if (dragId == null || dragId === id) return;
+    if ((dragId == null && dragGroup == null) || dragId === id) return;
     e.preventDefault();
-    const r = n.getBoundingClientRect(); const left = SIDE ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2;
-    clearDrop(); n.classList.add(left ? "drag-over-left" : "drag-over-right");
+    mark(n, before(e, n));
   });
   n.addEventListener("drop", e => {
     e.preventDefault();
-    if (dragId == null || dragId === id) return;
-    const r = n.getBoundingClientRect(); const left = SIDE ? e.clientY < r.top + r.height / 2 : e.clientX < r.left + r.width / 2;
-    const ids = state.tabs.map(t => t.id).filter(t => t !== dragId);
-    let index = ids.indexOf(id) + (left ? 0 : 1);
-    api("move_tab", { tab: dragId, index });
+    const after = before(e, n) ? 0 : 1;
+    const target = state.tabs.find(t => t.id === id);
+    if (dragGroup != null && target) {
+      const rest = state.tabs.filter(t => t.group !== dragGroup).map(t => t.id);
+      if (rest.includes(id)) api("group_move", { group: dragGroup, index: rest.indexOf(id) + after });
+    } else if (dragId != null && dragId !== id && target) {
+      const ids = state.tabs.map(t => t.id).filter(t => t !== dragId);
+      // Dropped on a tab: in that tab's group, or in none.
+      api("move_tab", { tab: dragId, index: ids.indexOf(id) + after, group: target.group ?? null });
+    }
     clearDrop();
   });
   return n;
 }
 function clearDrop() { document.querySelectorAll(".drag-over-left,.drag-over-right").forEach(n => n.classList.remove("drag-over-left", "drag-over-right")); }
+
+// ---------------------------------------------------------------- workspaces
+function renderWorkspace() {
+  const ws = state.workspaces;
+  const current = ws && ws.list.find(w => w.id === ws.current);
+  const shown = !!current && ws.list.length > 1;
+  const button = $("workspace");
+  button.hidden = !shown;
+  if (!shown) { delete document.documentElement.dataset.ws; return; }
+  document.documentElement.dataset.ws = current.color;
+  button.dataset.c = current.color;
+  button.querySelector(".dot").textContent = Array.from(current.name)[0] || "";
+  button.querySelector(".name").textContent = current.name;
+  button.title = `Workspace: ${current.name}${current.own_logins ? " (own logins)" : ""}`;
+}
+
+let confirmShown = null;
+function renderConfirm() {
+  const c = SIDE ? null : state.confirm;
+  $("confirm").hidden = !c;
+  if (!c) { confirmShown = null; return; }
+  if (confirmShown === c.id) return;
+  confirmShown = c.id;
+  $("confirm-title").textContent = c.title;
+  $("confirm-message").textContent = c.message;
+  const pages = c.pages.slice(0, 4).map(p => el("li", null, p));
+  if (c.pages.length > 4) pages.push(el("li", null, `and ${c.pages.length - 4} more`));
+  $("confirm-pages").replaceChildren(...pages);
+  $("confirm-ok").textContent = c.accept;
+  // Cancel has the keys: Enter or Escape lose nothing.
+  setTimeout(() => $("confirm-cancel").focus(), 0);
+}
+function answerConfirm(accept) { if (confirmShown != null) api("confirm", { id: confirmShown, accept }); }
+$("confirm-cancel").onclick = () => answerConfirm(false);
+$("confirm-ok").onclick = () => answerConfirm(true);
+$("confirm").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); answerConfirm(false); } });
+
+// The form of a workspace or a tab group.
+let editing_ = null; // { kind, id }
+function openEditor(kind, id) {
+  if (SIDE || !state) return;
+  const ws = state.workspaces;
+  const item = kind === "group" ? (state.groups || []).find(g => g.id === id) : ws && ws.list.find(w => w.id === id);
+  if (!ws || (id != null && !item)) return;
+  editing_ = { kind, id };
+  $("edit-title").textContent = kind === "group" ? "Tab group" : item ? "Edit workspace" : "New workspace";
+  $("edit-name").value = item ? item.name : "";
+  $("edit-name").placeholder = kind === "group" ? "Name (optional)" : "Name, such as Work";
+  $("edit-own").hidden = kind === "group";
+  $("edit-own-box").checked = !!(item && item.own_logins);
+  $("edit-own-box").disabled = !!item;
+  $("edit-error").textContent = "";
+  $("edit-save").textContent = item ? "Save" : "Create";
+  const color = item ? item.color : ws.colors[1 + ws.list.length % (ws.colors.length - 1)];
+  $("edit-colors").replaceChildren(...ws.colors.map(c => {
+    const b = el("button", "color-dot");
+    b.type = "button";
+    b.dataset.c = c;
+    b.title = c[0].toUpperCase() + c.slice(1);
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(c === color));
+    b.onclick = () => {
+      for (const o of $("edit-colors").children) o.setAttribute("aria-checked", String(o === b));
+      // A group changes colour at once.
+      if (editing_ && editing_.kind === "group") saveEditor(false);
+    };
+    return b;
+  }));
+  $("editbar").hidden = false;
+  reportHeight();
+  setTimeout(() => { $("edit-name").focus(); $("edit-name").select(); }, 0);
+}
+function closeEditor() {
+  editing_ = null;
+  $("editbar").hidden = true;
+  reportHeight();
+  api("focus_content");
+}
+function saveEditor(close = true) {
+  if (!editing_) return;
+  const color = $("edit-colors").querySelector('[aria-checked="true"]').dataset.c;
+  const name = $("edit-name").value;
+  const call = editing_.kind === "group"
+    ? api("group_save", { group: editing_.id, name, color })
+    : api("workspace_save", { id: editing_.id, name, color, own_logins: $("edit-own-box").checked });
+  call.then(() => { if (close) closeEditor(); }, e => { $("edit-error").textContent = e.message; });
+}
+$("editbar").addEventListener("submit", e => { e.preventDefault(); saveEditor(); });
+$("edit-cancel").onclick = closeEditor;
+$("editbar").addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); closeEditor(); } });
+$("workspace").onclick = () => { const r = $("workspace").getBoundingClientRect(); api("workspace_menu", { x: Math.round(r.left), y: Math.round(r.bottom) }); };
 
 function renderNav() {
   let nav = state.nav || {};
@@ -293,7 +451,9 @@ window.ferrite = {
     if (s.vertical_tabs && !SIDE) document.documentElement.dataset.vtabs = ""; else delete document.documentElement.dataset.vtabs;
     $("win-max").title = s.maximized ? "Restore" : "Maximize";
     if (s.private) document.documentElement.dataset.private = ""; else delete document.documentElement.dataset.private;
-    renderTabs(); renderNav(); renderBookmarks(); renderPrompts(); renderDownloads();
+    // A form of another workspace or a group that is gone has nothing to save.
+    if (editing_ && editing_.id != null && editing_.kind === "group" && !(s.groups || []).some(g => g.id === editing_.id)) closeEditor();
+    renderTabs(); renderWorkspace(); renderNav(); renderBookmarks(); renderConfirm(); renderPrompts(); renderDownloads();
     reportHeight();
   },
   focusOmnibox() {
@@ -301,6 +461,8 @@ window.ferrite = {
     const a = $("address");
     a.focus(); a.select();
   },
+  editWorkspace(id) { openEditor("workspace", id); },
+  editGroup(id) { openEditor("group", id); },
   focusFind() {
     if (SIDE) return;
     $("findbar").hidden = false;

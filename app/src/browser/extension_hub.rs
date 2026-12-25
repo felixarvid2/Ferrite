@@ -17,7 +17,7 @@
 //! - An extension chosen by the user gets Chrome's `activeTab` for that page
 //!   ([`grant`]). Chromium cannot be told about it, so [`inject`] runs the code.
 
-use super::{cdp, extensions, later, scheme, tabs, window, State, TabId, WinId};
+use super::{cdp, extensions, later, scheme, tabs, window, workspaces, State, TabId, WinId};
 use crate::engine;
 use cef::*;
 use ferrite_core::extension_ui::{Button, Click, Kind, Menus, Shortcut, Shown};
@@ -104,11 +104,12 @@ fn tab_number(s: &State, tab: TabId) -> Option<i64> {
     number_of(s.tabs.get(&tab)?.browser.as_ref()?.identifier())
 }
 
-/// The tab with this number, in a window that has extensions.
+/// The tab with this number, if extensions may know of it.
 fn numbered(s: &State, number: i64) -> Option<TabId> {
     s.tabs
         .values()
-        .filter(|t| !t.closing && extensions::has_extensions(s, t.win))
+        .filter(|t| !t.closing && extensions::serves(s, t.win))
+        .filter(|t| !workspaces::own_logins(s, t.workspace))
         .find(|t| tab_number(s, t.id) == Some(number))
         .map(|t| t.id)
 }
@@ -150,7 +151,7 @@ pub fn host(s: &mut State) {
         .windows
         .keys()
         .copied()
-        .find(|w| extensions::has_extensions(s, *w) && browser(s, *w).is_some());
+        .find(|w| extensions::serves(s, *w) && browser(s, *w).is_some());
     let hub = &mut s.extensions.hub;
     hub.host = found;
     hub.told.retain(|ear, _| matches!(ear, Ear::Popup(_)));
@@ -417,11 +418,18 @@ fn tabs_for(s: &State, extension: &str) -> Value {
     let mut open = serde_json::Map::new();
     let granted = hub.grants.get(extension);
     for (id, w) in &s.windows {
-        if !extensions::has_extensions(s, *id) {
+        if !extensions::serves(s, *id) {
             continue;
         }
         wins.push(*id);
-        for (index, tab) in w.tabs.iter().enumerate() {
+        // Those of the other workspaces come after the ones shown. Nothing is
+        // said of a workspace with its own logins.
+        let parked = w.parked.iter().map(|(of, p)| (of, &p.tabs));
+        let strips = std::iter::once((&w.workspace, &w.tabs)).chain(parked);
+        let tabs = strips
+            .filter(|(of, _)| !workspaces::own_logins(s, **of))
+            .flat_map(|(_, tabs)| tabs);
+        for (index, tab) in tabs.enumerate() {
             let (Some(t), Some(number)) = (s.tabs.get(tab), tab_number(s, *tab)) else {
                 continue;
             };
@@ -780,7 +788,7 @@ fn heard(s: &mut State, ear: Ear, said: Value) {
 }
 
 fn focused(s: &State) -> Option<WinId> {
-    let has = |w: &WinId| extensions::has_extensions(s, *w);
+    let has = |w: &WinId| extensions::serves(s, *w);
     s.last_window_focus
         .filter(has)
         .or_else(|| s.windows.keys().copied().find(has))
@@ -792,7 +800,7 @@ fn open(s: &mut State, ear: Ear, extension: &str, said: &Value) {
     let url = said["url"].as_str().unwrap_or("");
     let wanted = said["win"].as_u64().and_then(|w| u32::try_from(w).ok());
     let win = wanted
-        .filter(|w| extensions::has_extensions(s, *w))
+        .filter(|w| extensions::serves(s, *w))
         .or_else(|| focused(s));
     let allowed = url.is_empty() || may_open(url, extension);
     if !allowed {
@@ -803,9 +811,11 @@ fn open(s: &mut State, ear: Ear, extension: &str, said: &Value) {
         return tell(s, &ear, &why);
     };
     let active = said["active"] != json!(false);
+    let place = extensions::place(s, win);
     let opts = tabs::NewTab {
-        opener: s.active_tab(win),
+        opener: s.active_tab(win).filter(|_| place.is_none()),
         background: !active,
+        workspace: place,
         ..Default::default()
     };
     if active && matches!(ear, Ear::Worker(_)) {
@@ -893,7 +903,12 @@ pub fn toolbar_loaded(s: &mut State, win: WinId) {
 
 /// Show the buttons as they are for the window's front tab.
 pub fn draw(s: &mut State, win: WinId) {
-    if !extensions::has_extensions(s, win) || !s.windows.get(&win).is_some_and(|w| w.ui_ready) {
+    if !extensions::has_extensions(s, win) {
+        // The page takes the buttons away by itself.
+        s.extensions.hub.drawn.remove(&win);
+        return;
+    }
+    if !s.windows.get(&win).is_some_and(|w| w.ui_ready) {
         return;
     }
     let tab = s.active_tab(win).and_then(|t| tab_number(s, t));

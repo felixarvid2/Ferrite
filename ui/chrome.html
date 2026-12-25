@@ -9,6 +9,7 @@
 <body>
 <div id="tabstrip">
   <div id="wordmark" aria-hidden="true">Ferrite<i></i></div>
+  <button id="workspace" aria-haspopup="menu" hidden><span class="dot"></span><span class="name"></span></button>
   <div id="tabs" role="tablist"></div>
   <button id="newtab" class="tb" title="New tab (Ctrl+T)" aria-label="New tab">
     <svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12"/></svg>
@@ -57,6 +58,21 @@
   <button id="find-next" class="tb small" title="Next (Enter)"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
   <button id="find-close" class="tb small" title="Close (Esc)"><svg viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
 </div>
+<div id="confirm" role="alertdialog" aria-labelledby="confirm-title" hidden>
+  <div class="grow"><b id="confirm-title"></b><span id="confirm-message"></span><ul id="confirm-pages"></ul></div>
+  <button class="pbtn primary" id="confirm-cancel">Cancel</button>
+  <button class="pbtn" id="confirm-ok"></button>
+</div>
+<form id="editbar" hidden>
+  <b id="edit-title"></b>
+  <input id="edit-name" maxlength="40" spellcheck="false" autocomplete="off" aria-label="Name">
+  <div id="edit-colors" role="radiogroup" aria-label="Colour"></div>
+  <label id="edit-own" title="Its own cookies and site data: log in to the same site with another account. This cannot be changed later."><input type="checkbox" id="edit-own-box">Own logins</label>
+  <span id="edit-error" role="alert"></span>
+  <span class="grow"></span>
+  <button type="button" class="pbtn" id="edit-cancel">Cancel</button>
+  <button type="submit" class="pbtn primary" id="edit-save">Save</button>
+</form>
 <div id="prompts"></div>
 <div id="crashbar" hidden><svg viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg><span style="flex:1">This page stopped working.</span><button class="pbtn primary" id="crash-reload">Reload page</button></div>
 <div id="aibar" hidden><svg viewBox="0 0 16 16"><rect x="3" y="5" width="10" height="7.5" rx="2"/><path d="M8 5V3M6 8.5v.5M10 8.5v.5"/></svg><span id="ai-text" style="flex:1">AI is controlling this tab</span><button class="pbtn primary" id="ai-stop">Stop</button></div>
