@@ -63,12 +63,15 @@ The engine is the workspace crate `sync/` (`ferrite-sync`); the design and proto
 - Settings > Sync: scan the computer's QR code (or paste the text), see and remove devices, choose what is
   synced, "Sync now". The menu has "Send to device" and "Tabs from other devices" once a device is paired.
 - The engine runs while a screen of Ferrite is visible (and 30 s after), and only when a device is paired.
-  A page received then opens as a background tab.
+  A page received then opens as a background tab. A toast tells when another device changed the search
+  engine, homepage or ad blocking.
 - "Receive pages in the background" (off by default) is a JobScheduler job about every 15 minutes on an
   unmetered network that connects for at most 20 s and shows received pages as notifications.
 - Shared settings on Android: search engine, homepage, ad blocking and its site exceptions. The other shared
   settings do not exist here and are passed on untouched.
 - Clearing the browsing history here also removes those entries from the other devices (it is synced data).
+- Nothing of the app is backed up or transferred to a new phone (`res/xml/data_extraction_rules.xml`), so
+  the sync keys are never copied.
 - A page received in the background opens as a background tab, loaded when first shown. A dismissed
   notification loses that page. At most 50 pages wait (`MAX_PENDING` in `SyncManager.kt`).
 - Not tested yet: scanning the QR code with a phone camera, pairing on a real home network, and background

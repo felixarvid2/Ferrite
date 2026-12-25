@@ -457,9 +457,9 @@ phone.
 
 ### Sync (desktop and Android)
 
-- Desktop: two instances on one machine, over loopback (37 checks): pairing with the text code (the QR in a screenshot decodes to the same
+- Desktop: two instances on one machine, over loopback (46 checks): pairing with the text code (the QR in a screenshot decodes to the same
   text), bookmarks, history, tabs, settings, sending a page, both tab and page menus, private and own-login tabs
-  left out, collections off and on, restart, forget, quit under 0.5 s with a connected peer. Design: `docs/SYNC.md`.
+  left out, collections off and on, history cleared while off, received pages not loaded until shown, restart, forget, quit under 0.5 s with a connected peer. Design: `docs/SYNC.md`.
 - Android: in CI (`ferrite-android.yml`) an emulator pairs with a test computer over the real protocol and
   gets a bookmark and a page.
 - Not verified: two machines on a real network, discovery, scanning the QR with a phone camera, the
@@ -620,6 +620,10 @@ phone.
 ### Sync
 
 - Not tried between two real machines (see Not verified).
+- Devices whose clocks differ by more than an hour do not connect; the computer connected to says so.
+- With history switched off and on again, visits cleared meanwhile come back from devices that still have them,
+  and a bookmark deleted more than 180 days ago can come back from a device that never got the deletion.
+- With open tabs off, pages can only be sent to directly paired devices.
 - Off until a device is paired. Port 47653 (TCP and UDP) must be allowed on the computer's firewall; another
   port is used when it is taken.
 - Clearing or deleting history here removes it on the other devices. Own-login workspaces: their history

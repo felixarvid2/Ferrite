@@ -28,7 +28,11 @@ Sync with the computer (new in 0.9.0)
 - Syncs bookmarks, history, open tabs, search engine, home page, ad blocking and its exceptions.
   "Send to device" in the menu sends the page you are on; "Tabs from other devices" lists the computer's
   open tabs.
-- Clearing the browsing history here also removes those entries on the other devices.
+- Clearing the browsing history here also removes those entries on the other devices. With History off,
+  history is neither sent nor received.
+- Pair only your own devices, and remove a lost one on every device it was paired with. Devices whose
+  clocks differ by more than an hour do not connect.
+- Ferrite's data is not copied when you move to a new phone; pair the new phone instead.
 - The sync engine runs while Ferrite is on screen and for 30 s after. "Receive pages in the background"
   is off by default: about every 15 minutes on Wi-Fi, Ferrite connects for at most 20 s and shows received
   pages as notifications. A received page opens as a background tab when you first show it. A dismissed

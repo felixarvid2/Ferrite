@@ -14,7 +14,9 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
   QR code, or its text, shown on the computer; the code is valid for 5 minutes and for one device. They
   talk directly over the home network: no account, no server, and everything between them is encrypted.
   Sync is off until a device is paired. The computer needs TCP and UDP port 47653 allowed in its firewall.
-  Settings > Sync.
+  Devices whose clocks differ by more than an hour do not connect. A paired device can change and delete
+  your bookmarks and history on all of them, so pair only your own, and remove a lost one on every device
+  it was paired with. Settings > Sync.
 - Workspaces and tab groups (new). A workspace is a set of tabs with its own name and colour, for example
   Work, School or Private. A workspace can have its own logins, with its own cookies and storage, so two
   accounts on one site can be open at once. Moving a tab into or out of such a workspace reloads it and

@@ -164,6 +164,11 @@ Ferrite on computers and Ferrite for Android, and a page can be sent to another 
   firewall.
 - Private and AI windows never sync. History from workspaces with their own logins syncs; their open tabs
   do not. Clearing or deleting history on one device removes it on the others.
+- Each device chooses what it syncs. With History off, history is neither kept for sync, sent nor received.
+- Two devices whose clocks differ by more than an hour do not connect.
+- A paired device is trusted: it can change and delete your bookmarks and history on all devices and change the
+  shared settings (Ferrite says so when the search engine, home page or ad blocking changes). Pair only
+  your own devices, and remove a lost one on every device it was paired with.
 - The profile database (`ferrite.sqlite`) is upgraded to version 2. An older Ferrite cannot read it
   afterwards.
 - Design and protocol: [docs/SYNC.md](docs/SYNC.md).

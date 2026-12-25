@@ -117,7 +117,7 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
     open the Chrome Web Store (`mcp/src/policy.rs`), so an AI cannot install an extension. `--disable-extensions`
     starts without them. Do not weaken any of this; an extension with access to all sites is the user's choice.
 
-18. **Extension hub** (`browser/extension_hub.rs`, `extension_shim.js`; standard edition, normal windows): the browser
+    **Extension hub** (`browser/extension_hub.rs`, `extension_shim.js`; standard edition, normal windows): the browser
     attaches with DevTools to the workers of extensions the user installed, and to nothing else. Who is speaking follows
     from the DevTools session, never from the message. Workers get tab ids and positions, no addresses or titles; the
     shim asks Chromium for those, which applies the extension's own permissions. `activeTab` is given only by the user
@@ -138,10 +138,15 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
     A closing that waits for the user's answer has closed nothing yet (`confirm.rs`).
 23. **Sync** (`sync/`, `core/src/sync_data.rs`, `browser/sync.rs`, `docs/SYNC.md`): the only listener on the network. No
     socket before a device is paired or a code is shown, never in the MCP edition. Everything before the Noise handshake
-    has succeeded is hostile: bounded sizes, time and number of connections, no panics, nothing revealed. A paired
+    has succeeded is hostile: bounded sizes, time and number of connections (unproven ones counted apart from paired
+    ones), no panics, nothing revealed. Old or repeated reconnects and discovery queries get no answer (`net::Seen`).
+    Failed pairing attempts are not counted: the secret is 256 bits, and a counter would let others void every code.
+    What is switched off (history, tabs of others) is not stored, sent or received. A paired
     device is trusted with the synced data only: each record is validated on arrival (http(s) addresses for bookmarks,
     tabs and sent pages, known settings with known values), so it can never plant `ferrite://`, `file:` or
     `javascript:` addresses or change settings outside the shared list (AI control, updates, passwords, extensions).
+    Depth, times, counts and the replica's size are bounded; its stamps move our clock at most 5 minutes. Received pages
+    are lazy tabs, at most 50, and the user is told when search engine, home page or blocking changes.
     Private and AI windows and open tabs of own-login workspaces are left out. `sync_*` answers only Ferrite's own pages; keys never leave Rust.
 24. **Translations** (`core/src/i18n.rs`, `resources/i18n/`): the catalog is compiled in. Values are filled in after
     translating and are still untrusted: `textContent` as before. HTML pages are translated as escaped text.
