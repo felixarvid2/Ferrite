@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "app", "mcp"]
+members = ["core", "app", "mcp", "sync"]
 exclude = ["android/rust"]
 
 [workspace.package]
