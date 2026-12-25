@@ -4,6 +4,61 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 <!-- security-update -->
 <!-- /security-update -->
 
+## New in 0.9.0
+
+0.7.0 and 0.8.0 were not released; their changes are in this version.
+
+- Sync (new). Bookmarks, history (the last 90 days, at most 5000 entries), open tabs and some settings
+  (theme, colour, search engine, home page, ad blocking and its exceptions) follow you between Ferrite on
+  computers and Ferrite for Android. A page can also be sent to another device. Devices are paired with a
+  QR code, or its text, shown on the computer; the code is valid for 5 minutes and for one device. They
+  talk directly over the home network: no account, no server, and everything between them is encrypted.
+  Sync is off until a device is paired. The computer needs TCP and UDP port 47653 allowed in its firewall.
+  Devices whose clocks differ by more than an hour do not connect. A paired device can change and delete
+  your bookmarks and history on all of them, so pair only your own, and remove a lost one on every device
+  it was paired with. Settings > Sync.
+- Workspaces and tab groups (new). A workspace is a set of tabs with its own name and colour, for example
+  Work, School or Private. A workspace can have its own logins, with its own cookies and storage, so two
+  accounts on one site can be open at once. Moving a tab into or out of such a workspace reloads it and
+  loses its back and forward history. Tab groups have a name and a colour and can be collapsed. Both are
+  kept over restarts. Own-login workspaces have no extensions and cannot install from the Web Store.
+- Extensions. Chrome extensions from the Chrome Web Store run in standard Ferrite, in normal windows (not
+  in private, AI or own-login workspaces, nor in Ferrite-mcp or Android). Install one from the Web Store in
+  an ordinary tab with "Add to Chrome". Installs last after a restart and update themselves. The toolbar
+  shows an icon per extension with its badge, the page's right-click menu has the extensions' entries, and
+  an extension without a popup gets the click. The window "Extensions" (main menu) turns extensions off,
+  removes them and gives them site access. An extension with access to all sites can read and change every
+  page in normal windows, so decide at install. The limits are in `docs/STATUS.md`. Tested: uBlock Origin
+  Lite, Dark Reader, SponsorBlock, Bitwarden and Proton Pass (start, popup, menus).
+- No lost forms. Closing a window or quitting asks first when a page has typed text or its
+  own leave question. Closing a single tab asks when the page does. Tabs with typed text, an unsent form or playing media are not put to
+  sleep. Private and AI windows do not ask. A stuck page is ended when its window closes. On close and quit,
+  a page's beforeunload handler runs even if the user then cancels.
+- Everyday features. Reader view (F9, Ctrl+Alt+R, the address bar button or the menu) on a page that looks
+  like an article. Spell checking in Settings > Languages, with the languages you choose. Zoom is remembered
+  per site and shown in the address bar; the default zoom is in Settings > Appearance and applies after a
+  restart. The address bar's suggestion list lies over the page instead of pushing it down.
+- Swedish. Settings > Appearance > Language: system, English or Swedish, from the next start. The whole
+  interface is translated, Chromium's own menus and dialogs included, and websites get the matching
+  language preference. Not translated: licences and the log.
+- Agent panel on systems with the LFS AI agent (`/etc/ai/agent.toml`): a panel right of the page asks goose,
+  the same agent as the terminal and file manager, about the page or the selection. Open it with Ctrl+Shift+A,
+  the toolbar button or the menu. Nothing is sent until you ask. Then the question and the page's title,
+  address, selection and visible text are sent, unless you untick the page, with passwords, keys and the
+  `[privacy]` patterns removed. Each tool use of goose's own needs "Allow once" or "Deny". Without the config
+  file there is no panel.
+- Agent control, off by default: "Let the agent control the browser" in the panel lets goose open pages,
+  click and type in a window of its own, or in a tab you hand over ("Hand over this tab"). Ferrite asks
+  before each of these actions, and you can allow one kind for the conversation. Reading, waiting and
+  closing are not asked about. Needs goose with `loadSession` and HTTP MCP support. The switch ends with the
+  conversation.
+- Settings > AI agent > "What it may do without asking": nothing (the default), open pages, click and type,
+  or everything, also system tools.
+- AI control (MCP): a snapshot could contain the value of a password field that had no label. It never does
+  now. A tab opened by a page that an AI controls can no longer download files.
+- Esc leaves a page's full screen, which it did not do before.
+- Android: sync with the computer, sending pages between devices, and Swedish. See `android/RELEASE_NOTES.md`.
+
 ## New in 0.6.1
 
 - Colour themes: Settings > Appearance > Colour has nine colours (Default,
@@ -110,6 +165,13 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
   Desktop or Claude Code. Linux only (Unix socket).
 - Installed 0.2.0 and older check for updates in the old repository
   (felixarvid2/test) and will not see this release; install it manually once.
+- Sync has not been tried between two real machines. Discovery on a real network, scanning the QR code
+  with a phone camera and Android's background receive are not tested either.
+- Bitwarden and Proton Pass: signing in with them in their extensions, and filling logins, is not tested
+  (it needs an account).
+- The profile database is upgraded to version 2 by this release. An older Ferrite cannot read it afterwards.
+- The Android APK is signed with a throw-away key again: uninstall the old Ferrite before installing this
+  one. That also removes its bookmarks and history.
 - See `docs/STATUS.md` for everything verified and not verified.
 
 This is an early release. Ferrite now lives in https://github.com/felixarvid2/Ferrite.

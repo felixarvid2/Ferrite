@@ -80,6 +80,14 @@ pub fn send(browser: &mut Browser, method: &str, params: Value) -> Option<i32> {
     send_with_id(browser, id, method, params).then_some(id)
 }
 
+/// Like [`send`], to another target that this browser is attached to.
+pub fn send_to(browser: &mut Browser, session: &str, method: &str, params: Value) {
+    let msg = serde_json::json!({ "id": next_id(), "sessionId": session, "method": method, "params": params });
+    if let Some(host) = browser.host() {
+        host.send_dev_tools_message(Some(msg.to_string().as_bytes()));
+    }
+}
+
 fn send_with_id(browser: &mut Browser, id: i32, method: &str, params: Value) -> bool {
     let Some(host) = browser.host() else {
         return false;
@@ -98,12 +106,35 @@ pub fn request(
     timeout_ms: i64,
     reply: Reply,
 ) -> Option<i32> {
+    request_to(browser, None, method, params, timeout_ms, reply)
+}
+
+/// [`request`], or to another target that this browser is attached to.
+pub fn request_to(
+    browser: &mut Browser,
+    session: Option<&str>,
+    method: &str,
+    params: Value,
+    timeout_ms: i64,
+    reply: Reply,
+) -> Option<i32> {
     ensure(browser);
     let id = next_id();
     let browser_id = browser.identifier();
     // Registered before sending: the answer may come back synchronously.
     PENDING.with(|p| p.borrow_mut().insert(id, Pending { browser_id, reply }));
-    if !send_with_id(browser, id, method, params) {
+    let sent = match session {
+        None => send_with_id(browser, id, method, params),
+        Some(session) => {
+            let msg = serde_json::json!({
+                "id": id, "sessionId": session, "method": method, "params": params
+            });
+            browser.host().is_some_and(|host| {
+                host.send_dev_tools_message(Some(msg.to_string().as_bytes())) != 0
+            })
+        }
+    };
+    if !sent {
         PENDING.with(|p| p.borrow_mut().remove(&id));
         return None;
     }
@@ -140,6 +171,32 @@ pub fn closed(browser_id: i32) {
     OBSERVERS.with(|o| o.borrow_mut().remove(&browser_id));
 }
 
+/// An answer from another target of the browser ([`request_to`]): CEF's own
+/// parser does not pass those on. True if it was one.
+fn session_reply(browser: Option<&mut Browser>, message: &[u8]) -> bool {
+    // Chromium writes the session last: most messages need no parsing.
+    let tail = &message[message.len().saturating_sub(96)..];
+    if !tail.windows(11).any(|w| w == b"\"sessionId\"") || message.len() > MAX_RESULT_BYTES {
+        return false;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(message) else {
+        return false;
+    };
+    if value.get("sessionId").is_none() {
+        return false;
+    }
+    let id = value.get("id").and_then(Value::as_i64);
+    let Some(id) = id.and_then(|id| i32::try_from(id).ok()) else {
+        return false;
+    };
+    let (success, result) = match value.get("error") {
+        Some(error) => (false, error),
+        None => (true, value.get("result").unwrap_or(&Value::Null)),
+    };
+    on_result(browser, id, success, result.to_string().as_bytes());
+    true
+}
+
 fn on_result(browser: Option<&mut Browser>, message_id: i32, success: bool, result: &[u8]) {
     let Some(p) = PENDING.with(|p| p.borrow_mut().remove(&message_id)) else {
         if !success {
@@ -173,6 +230,17 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
+        fn on_dev_tools_message(
+            &self,
+            browser: Option<&mut Browser>,
+            message: Option<&[u8]>,
+        ) -> ::std::os::raw::c_int {
+            let message = message.unwrap_or_default();
+            let mut browser = browser;
+            let extension = super::extension_hub::on_message(browser.as_deref_mut(), message);
+            (extension || session_reply(browser, message)) as i32
+        }
+
         fn on_dev_tools_method_result(
             &self,
             browser: Option<&mut Browser>,

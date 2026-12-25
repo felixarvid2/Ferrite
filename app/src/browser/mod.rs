@@ -6,12 +6,19 @@
 //! avoids re-entrancy panics when a CEF call synchronously triggers another
 //! callback.
 
+pub mod agent;
 pub mod api;
 pub mod assets;
 pub mod cdp;
 pub mod commands;
+pub mod confirm;
 pub mod context_menu;
 pub mod downloads;
+pub mod drive;
+pub mod extension_hub;
+pub mod extensions;
+pub mod forms;
+pub mod groups;
 pub mod handlers;
 pub mod import;
 pub mod inject;
@@ -19,23 +26,33 @@ pub mod mcp;
 pub mod menu;
 pub mod passwords;
 pub mod permissions;
+pub mod prefs;
+pub mod reader;
 pub mod scheme;
 pub mod session;
+pub mod spellcheck;
+pub mod suggest;
+pub mod sync;
 pub mod tabs;
 pub mod theme;
 pub mod updates;
 pub mod window;
+pub mod workspaces;
+pub mod zoom;
 
 use crate::engine::{self, cef_str};
 use crate::LaunchOptions;
 use cef::*;
 use ferrite_core::{
     closed_tabs::ClosedTabs, db::Database, profile::ProfilePaths, settings::Settings,
+    tab_groups::Group, workspaces::Workspaces,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 pub type WinId = u32;
 pub type TabId = u32;
@@ -73,6 +90,11 @@ pub struct Tab {
     pub crashed: bool,
     pub closing: bool,
     pub zoom_percent: u32,
+    pub zoom_default: u32,
+    /// Set while the tab shows the reader view of `url` (the token).
+    pub reader: Option<String>,
+    /// The page looks like an article.
+    pub readerable: bool,
     pub find: FindState,
     pub media_video: bool,
     pub media_audio: bool,
@@ -85,10 +107,19 @@ pub struct Tab {
     pub secure: Option<bool>,
     /// Under AI control (MCP)? See `mcp.rs`.
     pub ai: ferrite_mcp::policy::Control,
+    /// Whose AI, while `ai` is not `None`.
+    pub ai_who: mcp::Who,
     /// The user took control back (MCP edition: no automatic re-grant).
     pub ai_taken_back: bool,
+    /// A page the AI controlled opened it: no downloads, until the user takes
+    /// it somewhere else.
+    pub from_ai: bool,
     /// Counts loads started in this tab (the MCP tools wait on it).
     pub load_seq: u64,
+    /// The workspace it is in (see `workspaces.rs`).
+    pub workspace: u32,
+    /// Its tab group, one of its workspace's in the same window.
+    pub group: Option<u32>,
 }
 
 impl Tab {
@@ -119,12 +150,31 @@ pub struct Win {
     /// Vertical-tabs sidebar (a second UI view) when enabled.
     pub side_view: Option<BrowserView>,
     pub side_browser: Option<Browser>,
+    /// The horizontal box around `content`, when something can stand beside it.
+    pub row: Option<Panel>,
+    /// The AI agent's panel, made the first time it is opened.
+    pub agent: agent::Side,
+    /// The address bar's suggestion list.
+    pub suggest: suggest::Suggest,
     pub content: Panel,
+    /// The tabs, the one shown and the groups of the current workspace.
     pub tabs: Vec<TabId>,
     pub active: Option<TabId>,
+    pub groups: Vec<Group>,
+    pub workspace: u32,
+    pub previous_workspace: u32,
+    /// Those of the workspaces not shown.
+    pub parked: BTreeMap<u32, Parked>,
+    /// The tab to show after a change of workspace.
+    pub resume: Option<TabId>,
+    /// An open "are you sure?" bar, and whether one is being prepared.
+    pub confirm: Option<confirm::Confirm>,
+    pub checking: bool,
+    /// The window may close without asking its pages.
+    pub close_approved: bool,
     pub private: bool,
-    /// The AI window: isolated in-memory context, leaves no traces.
-    pub ai: bool,
+    /// An AI window, and whose: isolated in-memory context, leaves no traces.
+    pub ai: Option<mcp::Who>,
     pub closing: bool,
     pub closed_tabs: ClosedTabs,
     pub html_fullscreen: bool,
@@ -133,7 +183,55 @@ pub struct Win {
     pub pending_focus_omnibox: bool,
 }
 
+/// A workspace's tabs in a window that shows another one.
+#[derive(Default)]
+pub struct Parked {
+    pub tabs: Vec<TabId>,
+    pub active: Option<TabId>,
+    pub groups: Vec<Group>,
+}
+
 impl Win {
+    /// The tabs of all workspaces, those shown first.
+    pub fn all_tabs(&self) -> Vec<TabId> {
+        self.tabs
+            .iter()
+            .chain(self.parked.values().flat_map(|p| &p.tabs))
+            .copied()
+            .collect()
+    }
+
+    /// The tabs of a workspace in this window, if it has any.
+    pub fn strip(&self, workspace: u32) -> Option<&[TabId]> {
+        if workspace == self.workspace {
+            Some(&self.tabs)
+        } else {
+            self.parked.get(&workspace).map(|p| p.tabs.as_slice())
+        }
+    }
+
+    pub fn groups_of(&self, workspace: u32) -> &[Group] {
+        if workspace == self.workspace {
+            &self.groups
+        } else {
+            self.parked
+                .get(&workspace)
+                .map_or(&[], |p| p.groups.as_slice())
+        }
+    }
+
+    pub fn groups_mut(&mut self, workspace: u32) -> Option<&mut Vec<Group>> {
+        if workspace == self.workspace {
+            Some(&mut self.groups)
+        } else {
+            self.parked.get_mut(&workspace).map(|p| &mut p.groups)
+        }
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.groups.len() + self.parked.values().map(|p| p.groups.len()).sum::<usize>()
+    }
+
     pub fn ui_frame(&self) -> Option<Frame> {
         self.ui_browser.as_ref().and_then(|b| b.main_frame())
     }
@@ -144,6 +242,12 @@ impl Win {
 pub enum BrowserRef {
     Tab(TabId),
     Ui(WinId),
+    /// The AI agent's panel: may only use the `agent_*` commands.
+    Agent(WinId),
+    /// The popup of a Chrome extension: may not use the API at all.
+    Extension(WinId),
+    /// The address bar's suggestion list: may only use `suggest_*`.
+    Suggest(WinId),
 }
 
 pub struct State {
@@ -158,9 +262,24 @@ pub struct State {
     pub browsers: HashMap<i32, BrowserRef>,
     pub content_client: Client,
     pub ui_client: Client,
+    /// Popups of Chrome extensions, and the window that lists them.
+    pub extension_client: Client,
+    pub manager_client: Client,
+    pub extensions: extensions::Extensions,
     pub private_context: Option<RequestContext>,
-    /// In-memory context shared by the AI windows (not the user's profile).
-    pub ai_context: Option<RequestContext>,
+    /// The list of workspaces, and the contexts of those with own logins.
+    pub workspaces: Workspaces,
+    pub ws_contexts: HashMap<u32, RequestContext>,
+    /// Those of them whose profile is loaded, and tabs waiting for one.
+    pub ws_ready: HashSet<u32>,
+    pub ws_waiting: Vec<TabId>,
+    /// Tabs whose pages are being looked at before they are put to sleep.
+    pub sleep_checks: HashSet<TabId>,
+    /// Pages that did not answer before their window was closed.
+    pub hung_tabs: HashSet<TabId>,
+    /// In-memory contexts of the AI windows, one for each AI (not the user's
+    /// profile).
+    pub ai_contexts: HashMap<mcp::Who, RequestContext>,
     pub downloads: downloads::Downloads,
     /// Windows whose UI needs a state push.
     pub dirty: HashSet<WinId>,
@@ -175,6 +294,11 @@ pub struct State {
     pub live_browsers: usize,
     /// Proton Pass login cache (no passwords).
     pub passwords: passwords::Store,
+    pub zoom: zoom::Zoom,
+    /// Reader view's look as chosen in a private window (never saved).
+    pub private_reader: Option<ferrite_core::reader::Prefs>,
+    /// Paired devices (see `sync.rs`).
+    pub sync: sync::Devices,
 }
 
 thread_local! {
@@ -204,6 +328,24 @@ pub fn later(f: impl FnOnce(&mut State) + 'static) {
 /// Called in `main` before CEF initialises.
 pub fn preload(paths: ProfilePaths, settings: Settings, launch: LaunchOptions) {
     PRELOAD.with(|p| *p.borrow_mut() = Some((paths, settings, launch)));
+}
+
+/// `LANGUAGE` as Ferrite was started with it, if [`set_language`] changed it.
+static STARTED_WITH: OnceLock<Option<OsString>> = OnceLock::new();
+
+/// Make Chromium use `language`. Only from `main`, before any thread starts.
+pub fn set_language(language: &str) {
+    let _ = STARTED_WITH.set(std::env::var_os("LANGUAGE"));
+    std::env::set_var("LANGUAGE", language);
+}
+
+/// Other programs that Ferrite starts get the user's own `LANGUAGE` back.
+pub fn restore_language(command: &mut std::process::Command) {
+    match STARTED_WITH.get() {
+        Some(Some(language)) => command.env("LANGUAGE", language),
+        Some(None) => command.env_remove("LANGUAGE"),
+        None => command,
+    };
 }
 
 /// Chromium switches derived from settings, applied to the browser process.
@@ -249,6 +391,15 @@ pub fn start() {
 
     scheme::register(None);
 
+    let mut workspaces = Workspaces::load(&paths.workspaces);
+    // Folders of deleted workspaces: nothing has opened them in this run.
+    if workspaces.remove_data(&paths.cef_cache) {
+        if let Err(err) = workspaces.save(&paths.workspaces) {
+            tracing::warn!("saving workspaces failed: {err:#}");
+        }
+    }
+    workspaces::COUNT.store(workspaces.list.len(), std::sync::atomic::Ordering::Relaxed);
+
     let state = State {
         paths,
         db,
@@ -260,8 +411,17 @@ pub fn start() {
         browsers: HashMap::new(),
         content_client: handlers::make_client(handlers::ClientKind::Content),
         ui_client: handlers::make_client(handlers::ClientKind::Ui),
+        extension_client: handlers::make_client(handlers::ClientKind::Extension),
+        manager_client: handlers::make_client(handlers::ClientKind::Manager),
+        extensions: extensions::Extensions::default(),
         private_context: None,
-        ai_context: None,
+        workspaces,
+        ws_contexts: HashMap::new(),
+        ws_ready: HashSet::new(),
+        ws_waiting: Vec::new(),
+        sleep_checks: HashSet::new(),
+        hung_tabs: HashSet::new(),
+        ai_contexts: HashMap::new(),
         downloads: downloads::Downloads::default(),
         dirty: HashSet::new(),
         flush_scheduled: false,
@@ -270,6 +430,9 @@ pub fn start() {
         last_window_focus: None,
         live_browsers: 0,
         passwords: passwords::Store::default(),
+        zoom: zoom::Zoom::default(),
+        private_reader: None,
+        sync: sync::Devices::default(),
     };
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 
@@ -291,8 +454,13 @@ pub fn start() {
             passwords::tick(s);
         }
         theme::apply_to_context(s, None);
+        spellcheck::apply(s, None);
+        zoom::start(s);
+        reader::publish(s);
         session::restore_or_open(s, &launch);
         mcp::apply_settings(s);
+        extensions::start(s);
+        sync::start(s);
     });
 }
 
@@ -323,12 +491,12 @@ pub fn relaunch(urls: Vec<String>, private: bool) {
             .filter(|w| {
                 s.windows
                     .get(w)
-                    .is_some_and(|w| !w.private && !w.ai && !w.closing)
+                    .is_some_and(|w| !w.private && w.ai.is_none() && !w.closing)
             })
             .or_else(|| {
                 s.windows
                     .values()
-                    .find(|w| !w.private && !w.ai && !w.closing)
+                    .find(|w| !w.private && w.ai.is_none() && !w.closing)
                     .map(|w| w.id)
             });
         match (target, urls.is_empty()) {
@@ -352,9 +520,11 @@ pub fn relaunch(urls: Vec<String>, private: bool) {
 /// Called after the message loop ends, before `shutdown()`.
 pub fn before_shutdown() {
     mcp::shutdown();
+    sync::shutdown();
     with_state(|s| {
         s.downloads.cancel_all();
         session::mark_clean_exit(s);
+        workspaces::shutdown(s);
     });
 }
 
@@ -379,10 +549,20 @@ impl State {
 
     /// Private or AI window: nothing about it is written to the profile.
     pub fn is_ephemeral(&self, win: WinId) -> bool {
-        self.windows.get(&win).is_some_and(|w| w.private || w.ai)
+        self.windows
+            .get(&win)
+            .is_some_and(|w| w.private || w.ai.is_some())
     }
 
     /// The AI control state of a tab (None for unknown tabs).
+    /// Whose own tab this is, if it is one an AI opened.
+    pub fn ai_owner(&self, tab: TabId) -> Option<mcp::Who> {
+        self.tabs
+            .get(&tab)
+            .filter(|t| t.ai == ferrite_mcp::policy::Control::Own)
+            .map(|t| t.ai_who)
+    }
+
     pub fn ai_control(&self, tab: TabId) -> ferrite_mcp::policy::Control {
         self.tabs.get(&tab).map(|t| t.ai).unwrap_or_default()
     }
@@ -398,7 +578,10 @@ impl State {
     pub fn win_of_browser(&self, browser_id: i32) -> Option<WinId> {
         match self.browsers.get(&browser_id)? {
             BrowserRef::Tab(t) => self.tabs.get(t).map(|t| t.win),
-            BrowserRef::Ui(w) => Some(*w),
+            BrowserRef::Ui(w)
+            | BrowserRef::Agent(w)
+            | BrowserRef::Extension(w)
+            | BrowserRef::Suggest(w) => Some(*w),
         }
     }
 
@@ -430,11 +613,14 @@ impl State {
         for id in ids {
             self.mark_dirty(id);
         }
+        // Bookmarks are among what changes in all windows.
+        sync::changed(self);
     }
 
     fn flush_ui(&mut self) {
         let dirty: Vec<WinId> = self.dirty.drain().collect();
         for win in dirty {
+            agent::push_context(self, win);
             let Some(w) = self.windows.get(&win) else {
                 continue;
             };
@@ -443,7 +629,11 @@ impl State {
             }
             let snapshot = api::window_snapshot(self, win);
             self.ui_call(win, "onState", &snapshot);
+            extension_hub::draw(self, win);
         }
+        extension_hub::host(self);
+        extension_hub::tell_tabs(self);
+        sync::tabs_changed(self);
     }
 
     /// Call `window.ferrite.<method>(arg)` in the window's UI page.
@@ -473,6 +663,7 @@ impl State {
             with_state(|s| {
                 s.session_save_scheduled = false;
                 session::save(s, false);
+                sync::tabs_changed(s);
             });
         });
     }
@@ -481,14 +672,19 @@ impl State {
         if let Err(err) = self.settings.save(&self.paths.settings) {
             tracing::warn!("saving settings failed: {err:#}");
         }
+        sync::settings_changed(self);
     }
 
     /// Request context for new browsers (None = global/profile).
     /// With the AI window's own in-memory context when `ai` (never shared
     /// with private windows).
-    pub fn context_for_kind(&mut self, private: bool, ai: bool) -> Option<RequestContext> {
-        if ai && !private {
-            if self.ai_context.is_none() {
+    pub fn context_for_kind(
+        &mut self,
+        private: bool,
+        ai: Option<mcp::Who>,
+    ) -> Option<RequestContext> {
+        if let (Some(who), false) = (ai, private) {
+            if !self.ai_contexts.contains_key(&who) {
                 let settings = RequestContextSettings {
                     persist_session_cookies: 0,
                     ..Default::default()
@@ -497,10 +693,11 @@ impl State {
                 if let Some(ctx) = &ctx {
                     scheme::register(Some(ctx));
                     theme::apply_to_context(self, Some(ctx));
+                    spellcheck::apply(self, Some(ctx));
                 }
-                self.ai_context = ctx;
+                self.ai_contexts.extend(ctx.map(|ctx| (who, ctx)));
             }
-            return self.ai_context.clone();
+            return self.ai_contexts.get(&who).cloned();
         }
         if !private {
             return None;
@@ -516,6 +713,7 @@ impl State {
             if let Some(ctx) = &ctx {
                 scheme::register(Some(ctx));
                 theme::apply_to_context(self, Some(ctx));
+                spellcheck::apply(self, Some(ctx));
             }
             self.private_context = ctx;
         }

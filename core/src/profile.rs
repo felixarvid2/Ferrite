@@ -11,9 +11,12 @@ pub struct ProfilePaths {
     pub database: PathBuf,
     pub settings: PathBuf,
     pub session: PathBuf,
+    pub workspaces: PathBuf,
     pub filter_lists: PathBuf,
     /// Last update check and the update it found.
     pub update_state: PathBuf,
+    /// Context menu entries of the Chrome extensions.
+    pub extension_menus: PathBuf,
     /// Unix socket of the MCP server (AI control), see the `ferrite-mcp` crate.
     pub mcp_socket: PathBuf,
 }
@@ -45,8 +48,10 @@ impl ProfilePaths {
             database: root.join("ferrite.sqlite"),
             settings: root.join("settings.json"),
             session: root.join("session.json"),
+            workspaces: root.join("workspaces.json"),
             filter_lists: root.join("filter-lists"),
             update_state: root.join("update.json"),
+            extension_menus: root.join("extension-menus.json"),
             mcp_socket: root.join("mcp.sock"),
             root,
         })
@@ -79,6 +84,7 @@ mod tests {
         assert_eq!(p.database, base.join("profiles/default/ferrite.sqlite"));
         assert_eq!(p.settings, base.join("profiles/default/settings.json"));
         assert_eq!(p.session, base.join("profiles/default/session.json"));
+        assert_eq!(p.workspaces, base.join("profiles/default/workspaces.json"));
         assert_eq!(p.filter_lists, base.join("profiles/default/filter-lists"));
         assert_eq!(p.update_state, base.join("profiles/default/update.json"));
         // The bridge finds the socket by its own copy of this layout.

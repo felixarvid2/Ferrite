@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorTheme {
@@ -43,15 +45,15 @@ impl ColorTheme {
 
     pub fn name(self) -> &'static str {
         match self {
-            ColorTheme::Default => "Default",
-            ColorTheme::Blue => "Blue",
-            ColorTheme::Green => "Green",
-            ColorTheme::Purple => "Purple",
-            ColorTheme::Pink => "Pink",
-            ColorTheme::Red => "Red",
-            ColorTheme::Orange => "Orange",
-            ColorTheme::Yellow => "Yellow",
-            ColorTheme::Graphite => "Graphite",
+            ColorTheme::Default => tr("Default"),
+            ColorTheme::Blue => tr("Blue"),
+            ColorTheme::Green => tr("Green"),
+            ColorTheme::Purple => tr("Purple"),
+            ColorTheme::Pink => tr("Pink"),
+            ColorTheme::Red => tr("Red"),
+            ColorTheme::Orange => tr("Orange"),
+            ColorTheme::Yellow => tr("Yellow"),
+            ColorTheme::Graphite => tr("Graphite"),
         }
     }
 

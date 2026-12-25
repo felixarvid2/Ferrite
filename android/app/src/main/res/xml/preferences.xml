@@ -1,61 +1,67 @@
 <?xml version="1.0" encoding="utf-8"?>
 <PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
-    <PreferenceCategory app:title="General">
+    <PreferenceCategory app:title="@string/settings_category_general">
         <ListPreference
             app:defaultValue="google"
             app:entries="@array/engine_names"
             app:entryValues="@array/engine_ids"
             app:key="search_engine"
-            app:title="Search engine"
+            app:title="@string/settings_search_engine"
             app:useSimpleSummaryProvider="true" />
         <EditTextPreference
-            app:dialogMessage="Leave empty for the new-tab page with your top sites."
+            app:dialogMessage="@string/settings_homepage_message"
             app:key="homepage"
-            app:title="Homepage"
+            app:title="@string/settings_homepage"
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
-    <PreferenceCategory app:title="Video and audio">
+    <PreferenceCategory app:title="@string/sync_title">
+        <Preference
+            app:key="sync"
+            app:summary="@string/sync_preference_summary"
+            app:title="@string/sync_title" />
+    </PreferenceCategory>
+    <PreferenceCategory app:title="@string/settings_category_media">
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="background_play"
-            app:summary="Keeps playing when you leave Ferrite or turn off the screen, with controls in the notification."
-            app:title="Background play" />
+            app:summary="@string/settings_background_play_summary"
+            app:title="@string/settings_background_play" />
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="picture_in_picture"
-            app:summary="A playing video continues in a small window when you leave Ferrite."
-            app:title="Picture-in-picture" />
+            app:summary="@string/settings_pip_summary"
+            app:title="@string/picture_in_picture" />
     </PreferenceCategory>
-    <PreferenceCategory app:title="Privacy and security">
+    <PreferenceCategory app:title="@string/settings_category_privacy">
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="adblock"
-            app:summary="Blocks ads and trackers with EasyList, EasyPrivacy and uBlock Origin lists and scriptlets."
-            app:title="Ad blocking" />
+            app:summary="@string/settings_adblock_summary"
+            app:title="@string/settings_adblock" />
         <Preference
             app:key="exceptions"
-            app:title="Sites without ad blocking" />
+            app:title="@string/settings_exceptions" />
         <Preference
             app:key="lists"
-            app:title="Update filter lists" />
+            app:title="@string/settings_lists" />
         <Preference
             app:key="permissions"
-            app:summary="Forget the location, camera and microphone choices you made for sites."
-            app:title="Reset site permissions" />
+            app:summary="@string/settings_reset_permissions_summary"
+            app:title="@string/settings_reset_permissions" />
         <Preference
             app:key="clear"
-            app:title="Clear browsing data" />
+            app:title="@string/settings_clear_data" />
     </PreferenceCategory>
-    <PreferenceCategory app:title="Updates">
+    <PreferenceCategory app:title="@string/settings_category_updates">
         <SwitchPreferenceCompat
             app:defaultValue="true"
             app:key="update_check"
-            app:summary="Once a day Ferrite asks api.github.com for a newer release. Nothing is installed automatically."
-            app:title="Check for updates" />
+            app:summary="@string/settings_update_check_summary"
+            app:title="@string/settings_update_check" />
     </PreferenceCategory>
-    <PreferenceCategory app:title="About">
+    <PreferenceCategory app:title="@string/settings_category_about">
         <Preference
             app:key="about"
-            app:title="About Ferrite" />
+            app:title="@string/about_title" />
     </PreferenceCategory>
 </PreferenceScreen>

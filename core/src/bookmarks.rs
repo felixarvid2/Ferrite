@@ -5,6 +5,7 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{like_contains, Database};
+use crate::i18n::tr;
 
 pub const BOOKMARKS_BAR: i64 = 1;
 pub const OTHER_BOOKMARKS: i64 = 2;
@@ -137,13 +138,13 @@ impl Database {
     pub fn move_bookmark(&self, id: i64, new_parent: i64, index: usize) -> anyhow::Result<()> {
         let b = self.get_bookmark(id)?;
         let Some(old_parent) = b.parent_id else {
-            bail!("root folders cannot be moved");
+            bail!(tr("root folders cannot be moved"));
         };
         self.require_folder(new_parent)?;
         let mut cur = Some(new_parent);
         while let Some(c) = cur {
             if c == id {
-                bail!("cannot move a folder into itself or its descendant");
+                bail!(tr("cannot move a folder into itself or its descendant"));
             }
             cur = self.get_bookmark(c)?.parent_id;
         }
@@ -162,7 +163,7 @@ impl Database {
     pub fn delete_bookmark(&self, id: i64) -> anyhow::Result<()> {
         let b = self.get_bookmark(id)?;
         let Some(parent) = b.parent_id else {
-            bail!("root folders cannot be deleted");
+            bail!(tr("root folders cannot be deleted"));
         };
         let tx = self.conn().unchecked_transaction()?;
         // Children go with it through ON DELETE CASCADE.

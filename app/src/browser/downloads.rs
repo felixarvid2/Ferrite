@@ -5,6 +5,7 @@ use super::{later, State};
 use crate::engine::{cef_str, from_userfree, opt_str};
 use cef::*;
 use ferrite_core::downloads::{is_dangerous, unique_path, DownloadRecord, DownloadState};
+use ferrite_core::i18n::{tf, tr};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -184,9 +185,9 @@ fn download_updated(s: &mut State, u: Update, callback: Option<DownloadItemCallb
             Some(ferrite_core::now_ms()),
         );
         let msg = match new_state {
-            DownloadState::Complete => format!("Downloaded {}", d.file_name),
-            DownloadState::Cancelled => format!("Cancelled {}", d.file_name),
-            _ => format!("Download failed: {}", d.file_name),
+            DownloadState::Complete => tf("Downloaded {file}", &[("file", &d.file_name)]),
+            DownloadState::Cancelled => tf("Cancelled {file}", &[("file", &d.file_name)]),
+            _ => tf("Download failed: {file}", &[("file", &d.file_name)]),
         };
         let wins: Vec<_> = s.windows.keys().copied().collect();
         for w in wins {
@@ -243,7 +244,7 @@ pub fn open_path(path: &str, folder: bool) -> anyhow::Result<()> {
         p
     };
     if !target.exists() {
-        anyhow::bail!("file no longer exists");
+        anyhow::bail!(tr("file no longer exists"));
     }
     let opener = if cfg!(target_os = "macos") {
         "open"
@@ -252,7 +253,9 @@ pub fn open_path(path: &str, folder: bool) -> anyhow::Result<()> {
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener).arg(&target).spawn()?;
+    let mut command = std::process::Command::new(opener);
+    super::restore_language(&mut command);
+    command.arg(&target).spawn()?;
     Ok(())
 }
 
@@ -261,14 +264,12 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> ::std::os::raw::c_int {
-            // No downloads from tabs the AI controls: a page the AI visits
-            // must not put files on the user's disk.
             let id = browser.map(|b| b.identifier()).unwrap_or(-1);
-            if super::mcp::controlled_browser(id) {
+            if super::mcp::may_download(id) {
+                1
+            } else {
                 tracing::info!("refused a download from an AI-controlled tab");
                 0
-            } else {
-                1
             }
         }
 

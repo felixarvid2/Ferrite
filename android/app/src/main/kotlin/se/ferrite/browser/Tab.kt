@@ -1,5 +1,6 @@
 package se.ferrite.browser
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebView
 import androidx.webkit.JavaScriptReplyProxy
@@ -37,8 +38,7 @@ class Tab(val id: Long, var url: String = "", var title: String = "") {
     /** A page was loaded (or is being restored); otherwise the native new-tab page shows. */
     var hasPage = false
     val isBlank: Boolean get() = !hasPage
-    val displayTitle: String
-        get() = title.ifEmpty { if (isBlank) "New tab" else url }
+    fun displayTitle(context: Context): String = title.ifEmpty { if (isBlank) context.getString(R.string.blank_tab_title) else url }
 }
 
 /** Saved tabs (URLs only) and the selected one, as JSON in preferences. */

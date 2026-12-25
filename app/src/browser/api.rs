@@ -2,14 +2,16 @@
 //! Only reachable from ferrite:// documents (see `scheme`).
 
 use super::{
-    commands, downloads, import, menu, passwords, permissions, tabs, window, BrowserRef, State,
-    WinId, NEW_TAB_URL,
+    commands, confirm, downloads, groups, import, menu, passwords, permissions, reader, spellcheck,
+    suggest, tabs, window, workspaces, zoom, BrowserRef, State, WinId, NEW_TAB_URL,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use cef::*;
 use ferrite_core::color_theme::ColorTheme;
 use ferrite_core::commands::Command;
+use ferrite_core::i18n::{self, tf, tr};
 use ferrite_core::omnibox::{display_url, security_level};
+use ferrite_core::tab_groups::Join;
 use ferrite_mcp::policy::Control;
 use serde_json::{json, Value};
 
@@ -31,6 +33,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     let Some(w) = s.windows.get(&win) else {
         return Value::Null;
     };
+    let grouping = workspaces::offered(w.private, w.ai.is_some());
     let tabs: Vec<Value> = w
         .tabs
         .iter()
@@ -43,6 +46,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
                 "favicon": t.favicon,
                 "loading": t.loading,
                 "pinned": t.pinned,
+                "group": t.group,
                 "crashed": t.crashed,
                 "closing": t.closing,
                 "sleeping": t.browser.is_none() && t.view.is_none(),
@@ -67,7 +71,9 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             "tab": t.id,
             "url": t.url,
             "display_url": display_url(&t.url),
-            "security": if t.cert_error || t.secure == Some(false) {
+            "security": if t.reader.is_some() {
+                json!("reader")
+            } else if t.cert_error || t.secure == Some(false) {
                 json!("error")
             } else {
                 serde_json::to_value(security_level(&t.url)).unwrap_or_default()
@@ -77,6 +83,9 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             "can_back": t.can_back,
             "can_forward": t.can_forward,
             "zoom": t.zoom_percent,
+            "zoom_default": t.zoom_default,
+            "reader": t.reader.is_some(),
+            "readerable": t.readerable && reader::offered(s, t.id),
             "bookmarked": bookmarked,
             "find": t.find,
             "crashed": t.crashed,
@@ -89,7 +98,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     } else {
         Value::Null
     };
-    let blocking = active.map(|t| {
+    let blocking = active.filter(|t| t.reader.is_none()).map(|t| {
         let site = ferrite_core::blocker::site_key(&t.url);
         let excepted = ferrite_core::blocker::is_exception(&s.settings.adblock_exceptions, &t.url);
         json!({
@@ -108,11 +117,18 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     json!({
         "win": win,
         "private": w.private,
-        "ai_window": w.ai,
+        "ai_window": w.ai.is_some(),
         "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
         "theme": s.settings.theme,
         "color_theme": s.settings.color_theme,
         "tabs": tabs,
+        "groups": w.groups,
+        "workspaces": grouping.then(|| json!({
+            "list": s.workspaces.list,
+            "current": w.workspace,
+            "colors": ferrite_core::workspaces::COLORS,
+        })),
+        "confirm": w.confirm.as_ref().map(|c| c.json()),
         "active": w.active,
         "nav": nav,
         "bookmarks_bar": bookmarks_bar,
@@ -122,10 +138,15 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         "closed_tabs": w.closed_tabs.len(),
         "frameless": !s.settings.system_titlebar,
         "vertical_tabs": w.side_view.is_some(),
+        "reader_prefs": active
+            .filter(|t| t.reader.is_some())
+            .map(|_| reader::prefs(s, w.private)),
         "passwords": active.map_or(0, |t| {
-            if t.ai == Control::None { s.passwords.count_for(&t.url) } else { 0 }
+            if t.ai == Control::None && t.reader.is_none() { s.passwords.count_for(&t.url) } else { 0 }
         }),
         "pass_save": passwords::prompt_json(s, w.active),
+        "agent": super::agent::offered(w.private, w.ai.is_some()).then_some(w.agent.open),
+        "extensions": super::extensions::shown(s, win).then_some(s.extensions.list.len()),
         "maximized": w.window.as_ref().is_some_and(|w| w.is_maximized() != 0),
     })
 }
@@ -135,6 +156,9 @@ const UI_ONLY: &[&str] = &[
     "window",
     "set_height",
     "menu",
+    "extensions_menu",
+    "extension_click",
+    "extension_menu",
     "tab_menu",
     "activate_tab",
     "move_tab",
@@ -144,6 +168,21 @@ const UI_ONLY: &[&str] = &[
     "blocking_menu",
     "pass_save_answer",
     "ai_stop",
+    "workspace_menu",
+    "workspace_switch",
+    "workspace_save",
+    "workspace_delete",
+    "move_to_workspace",
+    "group_menu",
+    "group_tab",
+    "group_toggle",
+    "group_save",
+    "group_move",
+    "confirm",
+    "reader_prefs",
+    "suggest_prepare",
+    "suggest_show",
+    "suggest_hide",
 ];
 
 /// Reject tab ids that belong to another window (or to no tab at all).
@@ -169,6 +208,24 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         .get(&win)
         .and_then(|w| w.side_browser.as_ref())
         .is_some_and(|b| b.identifier() == browser_id);
+    // The agent's panel shows text written by a model that has read web pages:
+    // it gets its own commands and no others, and nobody else gets those.
+    if matches!(caller, BrowserRef::Agent(_)) != command.starts_with("agent_")
+        || matches!(caller, BrowserRef::Extension(_))
+    {
+        bail!("'{command}' is not available here");
+    }
+    if let Some(command) = command.strip_prefix("agent_") {
+        return super::agent::handle(s, win, command, &args);
+    }
+    // The suggestion list shows addresses and titles from history: like the
+    // agent's panel it gets its own commands and no others.
+    if matches!(caller, BrowserRef::Suggest(_)) {
+        return match command.strip_prefix("suggest_") {
+            Some(command) => suggest::handle(s, win, command, &args),
+            None => bail!("'{command}' is not available here"),
+        };
+    }
     if UI_ONLY.contains(&command) && !is_ui {
         bail!("'{command}' is only available to the browser UI");
     }
@@ -177,12 +234,18 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
     let tab_arg =
         |args: &Value| -> Option<u32> { args.get("tab").and_then(Value::as_u64).map(|t| t as u32) };
 
+    if command.starts_with("sync_") {
+        return super::sync::handle(s, win, command, &args);
+    }
+
     Ok(match command {
         // ---- UI strip -------------------------------------------------
         "ready" => {
             if let Some(w) = s.windows.get_mut(&win) {
                 w.ui_ready = true;
             }
+            super::extension_hub::toolbar_loaded(s, win);
+            s.mark_dirty(win);
             window_snapshot(s, win)
         }
         "state" => window_snapshot(s, win),
@@ -218,8 +281,12 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 tabs::new_tab(s, win, &url, opts);
             } else if let Some(tab) = match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) => active,
+                BrowserRef::Ui(_)
+                | BrowserRef::Agent(_)
+                | BrowserRef::Extension(_)
+                | BrowserRef::Suggest(_) => active,
             } {
+                super::mcp::user_navigates(s, tab);
                 tabs::load_url(s, tab, &url);
             }
             Value::Null
@@ -249,7 +316,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "close_tab" => {
             let tab = tab_arg(&args).or(match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) => active,
+                BrowserRef::Ui(_)
+                | BrowserRef::Agent(_)
+                | BrowserRef::Extension(_)
+                | BrowserRef::Suggest(_) => active,
             });
             if let Some(tab) = tab {
                 let tab = tab_in_window(s, win, tab)?;
@@ -259,7 +329,85 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         }
         "move_tab" => {
             let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
-            tabs::move_tab(s, tab, arg_i64(&args, "index")?.max(0) as usize);
+            // `group` (an id or null) says where a dragged tab was dropped.
+            let join = match args.get("group") {
+                Some(group) => Join::Set(group.as_u64().map(|g| g as u32)),
+                None => Join::Infer,
+            };
+            tabs::move_tab(s, tab, arg_i64(&args, "index")?.max(0) as usize, join);
+            Value::Null
+        }
+        // ---- workspaces and tab groups ------------------------------
+        "workspace_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_workspaces(s, win, x, y, is_side);
+            Value::Null
+        }
+        "workspace_switch" => {
+            workspaces::switch(s, win, arg_i64(&args, "id")? as u32);
+            Value::Null
+        }
+        "workspace_save" => {
+            let id = args.get("id").and_then(Value::as_u64).map(|i| i as u32);
+            json!(workspaces::save_from_ui(
+                s,
+                win,
+                id,
+                arg_str(&args, "name")?,
+                arg_str(&args, "color")?,
+                arg_bool(&args, "own_logins"),
+            )?)
+        }
+        "workspace_delete" => {
+            confirm::delete_workspace(s, win, arg_i64(&args, "id")? as u32);
+            Value::Null
+        }
+        "move_to_workspace" => {
+            let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
+            confirm::move_tab(s, tab, arg_i64(&args, "workspace")? as u32);
+            Value::Null
+        }
+        "group_menu" => {
+            let group = arg_i64(&args, "group")? as u32;
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_group_menu(s, win, group, x, y, is_side);
+            Value::Null
+        }
+        "group_tab" => {
+            let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
+            if arg_bool(&args, "new") {
+                json!(groups::create(s, tab))
+            } else {
+                let group = args.get("group").and_then(Value::as_u64);
+                if workspaces::here(s, win) {
+                    groups::set(s, tab, group.map(|g| g as u32));
+                }
+                Value::Null
+            }
+        }
+        "group_toggle" => {
+            groups::toggle(s, win, arg_i64(&args, "group")? as u32);
+            Value::Null
+        }
+        "group_save" => {
+            let group = arg_i64(&args, "group")? as u32;
+            groups::update(
+                s,
+                win,
+                group,
+                arg_str(&args, "name")?,
+                arg_str(&args, "color")?,
+            )?;
+            Value::Null
+        }
+        "group_move" => {
+            let group = arg_i64(&args, "group")? as u32;
+            groups::move_group(s, win, group, arg_i64(&args, "index")?.max(0) as usize);
+            Value::Null
+        }
+        "confirm" => {
+            let id = args.get("id").and_then(Value::as_u64).context("no id")?;
+            confirm::answer(s, win, id, arg_bool(&args, "accept"));
             Value::Null
         }
         "pin_tab" => {
@@ -288,6 +436,21 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 arg_i64(&args, "x")? as i32,
                 arg_i64(&args, "y")? as i32,
             );
+            Value::Null
+        }
+        "extension_click" | "extension_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            let id = arg_str(&args, "id")?.to_string();
+            if command == "extension_menu" {
+                menu::show_extension(s, win, &id, x, y);
+            } else {
+                super::extension_hub::click(s, win, &id, x, y);
+            }
+            Value::Null
+        }
+        "extensions_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_extensions(s, win, x, y);
             Value::Null
         }
         "tab_menu" => {
@@ -363,7 +526,28 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             }
             Value::Null
         }
-        "suggest" => suggest(s, win, arg_str(&args, "text")?),
+        "suggest" => suggestions(s, win, arg_str(&args, "text")?),
+        "suggest_prepare" => {
+            suggest::prepare(s, win);
+            Value::Null
+        }
+        "suggest_show" => {
+            suggest::show(s, win, &args);
+            Value::Null
+        }
+        "suggest_hide" => {
+            suggest::hide(s, win);
+            Value::Null
+        }
+        "reader_prefs" => {
+            reader::set_prefs(s, win, args.get("patch").unwrap_or(&Value::Null))?;
+            Value::Null
+        }
+        "zoom_sites" => zoom::list(s),
+        "zoom_site_remove" => {
+            zoom::remove(s, arg_str(&args, "host")?);
+            Value::Null
+        }
         "permission" => {
             permissions::decide(
                 s,
@@ -386,10 +570,12 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         }
         "history_delete" => {
             s.db_for(win).delete_visit(arg_i64(&args, "id")?)?;
+            super::sync::changed(s);
             Value::Null
         }
         "history_delete_url" => {
             s.db_for(win).delete_url(arg_str(&args, "url")?)?;
+            super::sync::changed(s);
             Value::Null
         }
         "history_clear" => {
@@ -404,9 +590,13 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             };
             if from == 0 {
                 s.db_for(win).clear_history()?;
+                if !s.is_ephemeral(win) {
+                    zoom::clear(s);
+                }
             } else {
                 s.db_for(win).delete_history_range(from, now + 1)?;
             }
+            super::sync::changed(s);
             Value::Null
         }
 
@@ -476,54 +666,23 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             "profile": s.launch.profile,
             "profile_dir": s.paths.root,
             "private": private,
+            "agent": super::agent::here(),
             "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
+            "spell_languages": ferrite_core::spell::LANGUAGES
+                .iter()
+                .map(|(code, _)| json!({ "code": code, "name": ferrite_core::spell::label(code) }))
+                .collect::<Vec<_>>(),
+            "languages": i18n::LANGUAGES
+                .iter()
+                .map(|(id, name)| json!({ "id": id, "name": name }))
+                .collect::<Vec<_>>(),
             "color_themes": ColorTheme::all()
                 .iter()
                 .map(|c| json!({ "id": c.id(), "name": c.name() }))
                 .collect::<Vec<_>>(),
         }),
         "settings_set" => {
-            let before_look = (s.settings.theme, s.settings.color_theme);
-            let before_exceptions = s.settings.adblock_exceptions.clone();
-            let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
-            s.settings
-                .apply_patch(args.get("patch").unwrap_or(&Value::Null))?;
-            s.save_settings();
-            super::handlers::SEND_DNT.store(
-                s.settings.send_do_not_track,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            let was_blocking = super::handlers::ADBLOCK.swap(
-                s.settings.adblock_enabled,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            if s.settings.adblock_enabled && !was_blocking {
-                super::handlers::start_blocker(s.paths.filter_lists.clone());
-            }
-            if !s.settings.adblock_enabled && was_blocking {
-                let browsers: std::collections::HashMap<i32, Browser> = s
-                    .tabs
-                    .values()
-                    .filter_map(|t| t.browser.clone())
-                    .map(|b| (b.identifier(), b))
-                    .collect();
-                super::inject::clear_all(|id| browsers.get(&id).cloned());
-            }
-            if s.settings.adblock_exceptions != before_exceptions {
-                super::handlers::apply_exceptions(s);
-            }
-            if (s.settings.theme, s.settings.color_theme) != before_look {
-                super::theme::apply_to_context(s, None);
-                for ctx in [s.private_context.clone(), s.ai_context.clone()]
-                    .into_iter()
-                    .flatten()
-                {
-                    super::theme::apply_to_context(s, Some(&ctx));
-                }
-            }
-            passwords::settings_changed(s, was_pass, &old_cli);
-            super::mcp::apply_settings(s);
-            s.mark_all_dirty();
+            apply_settings(s, args.get("patch").unwrap_or(&Value::Null))?;
             serde_json::to_value(&s.settings)?
         }
         // ---- import from other browsers ---------------------------------
@@ -531,7 +690,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "import_status" => import::status(),
         "import_run" => {
             if private {
-                bail!("Import is not available in private windows");
+                bail!(tr("Import is not available in private windows"));
             }
             import::run(
                 arg_str(&args, "source")?,
@@ -571,7 +730,71 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
     })
 }
 
-fn suggest(s: &State, win: WinId, text: &str) -> Value {
+/// Change settings and make the change take effect (the settings page, and
+/// what another device changed).
+pub fn apply_settings(s: &mut State, patch: &Value) -> Result<()> {
+    let before_look = (s.settings.theme, s.settings.color_theme);
+    let before_exceptions = s.settings.adblock_exceptions.clone();
+    let before_spelling = (
+        s.settings.spellcheck,
+        s.settings.spellcheck_languages.clone(),
+    );
+    let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
+    s.settings.apply_patch(patch)?;
+    s.save_settings();
+    super::handlers::SEND_DNT.store(
+        s.settings.send_do_not_track,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let was_blocking = super::handlers::ADBLOCK.swap(
+        s.settings.adblock_enabled,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    if s.settings.adblock_enabled && !was_blocking {
+        super::handlers::start_blocker(s.paths.filter_lists.clone());
+    }
+    if !s.settings.adblock_enabled && was_blocking {
+        let browsers: std::collections::HashMap<i32, Browser> = s
+            .tabs
+            .values()
+            .filter_map(|t| t.browser.clone())
+            .map(|b| (b.identifier(), b))
+            .collect();
+        super::inject::clear_all(|id| browsers.get(&id).cloned());
+    }
+    if s.settings.adblock_exceptions != before_exceptions {
+        super::handlers::apply_exceptions(s);
+    }
+    if (s.settings.theme, s.settings.color_theme) != before_look {
+        super::theme::apply_to_context(s, None);
+        let contexts: Vec<_> = s
+            .private_context
+            .iter()
+            .chain(s.ai_contexts.values())
+            .chain(s.ws_contexts.values())
+            .cloned()
+            .collect();
+        for ctx in contexts {
+            super::theme::apply_to_context(s, Some(&ctx));
+        }
+    }
+    if before_spelling
+        != (
+            s.settings.spellcheck,
+            s.settings.spellcheck_languages.clone(),
+        )
+    {
+        spellcheck::apply_all(s);
+    }
+    zoom::apply_default(s);
+    reader::restyle(s);
+    passwords::settings_changed(s, was_pass, &old_cli);
+    super::mcp::apply_settings(s);
+    s.mark_all_dirty();
+    Ok(())
+}
+
+fn suggestions(s: &State, win: WinId, text: &str) -> Value {
     let text = text.trim();
     if text.is_empty() {
         return json!({ "inline": null, "items": [] });
@@ -593,7 +816,8 @@ fn suggest(s: &State, win: WinId, text: &str) -> Value {
     }
     items.truncate(8);
     let search = s.resolve_input(&format!("?{text}"));
-    items.push(json!({ "kind": "search", "title": format!("Search for “{text}”"), "url": search }));
+    let title = tf("Search for “{text}”", &[("text", &text)]);
+    items.push(json!({ "kind": "search", "title": title, "url": search }));
     json!({ "inline": inline, "items": items })
 }
 
@@ -604,19 +828,33 @@ fn clear_browsing_data(s: &mut State, win: WinId, args: &Value) -> Result<Value>
         request_context_get_global_context()
     };
     let ctx = ctx.context("no request context")?;
+    // Workspaces with their own logins hold cookies of their own.
+    let others = if s.is_private(win) {
+        Vec::new()
+    } else {
+        workspaces::all_contexts(s)
+    };
     let mut done = Vec::new();
     if arg_bool(args, "history") {
         s.db_for(win).clear_history()?;
+        // Sites with a zoom of their own have been visited.
+        if !s.is_ephemeral(win) {
+            zoom::clear(s);
+        }
         done.push("history");
     }
     if arg_bool(args, "cookies") {
-        if let Some(cm) = ctx.cookie_manager(None) {
-            cm.delete_cookies(None, None, None);
+        for ctx in std::iter::once(&ctx).chain(&others) {
+            if let Some(cm) = ctx.cookie_manager(None) {
+                cm.delete_cookies(None, None, None);
+            }
         }
         done.push("cookies");
     }
     if arg_bool(args, "cache") {
-        ctx.clear_http_cache(None);
+        for ctx in std::iter::once(&ctx).chain(&others) {
+            ctx.clear_http_cache(None);
+        }
         done.push("cache");
     }
     if arg_bool(args, "site_data") && s.is_private(win) {
@@ -637,6 +875,7 @@ fn clear_browsing_data(s: &mut State, win: WinId, args: &Value) -> Result<Value>
         s.db_for(win).clear_permissions()?;
         done.push("permissions");
     }
+    super::sync::changed(s);
     Ok(json!({ "cleared": done }))
 }
 

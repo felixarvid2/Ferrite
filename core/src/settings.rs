@@ -6,6 +6,7 @@ use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
 use crate::color_theme::ColorTheme;
+use crate::i18n::tr;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +27,8 @@ pub enum StartupMode {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    /// `system` or a code from [`crate::i18n::LANGUAGES`]; used from the next start.
+    pub language: String,
     pub theme: Theme,
     /// Accent and tint of the UI (standard Ferrite only).
     pub color_theme: ColorTheme,
@@ -43,6 +46,12 @@ pub struct Settings {
     pub send_do_not_track: bool,
     pub restore_after_crash: bool,
     pub default_zoom_percent: u32,
+    /// Underline misspelled words in text fields.
+    pub spellcheck: bool,
+    /// Codes from [`crate::spell::LANGUAGES`].
+    pub spellcheck_languages: Vec<String>,
+    /// Text size, font, width and colours of reader view.
+    pub reader: crate::reader::Prefs,
     /// Unload background tabs unused for this many minutes (0 = never).
     pub tab_sleep_minutes: u32,
     /// Use the desktop's title bar instead of Ferrite's tab strip.
@@ -70,6 +79,23 @@ pub struct Settings {
     pub mcp_enabled: bool,
     /// Also offer the MCP `evaluate` tool (run JavaScript in a page).
     pub mcp_allow_evaluate: bool,
+    /// What the system's agent (the panel) may do without asking.
+    pub agent_approval: AgentApproval,
+    /// Chrome extensions (ids) whose button is only in the extensions menu.
+    pub extensions_unpinned: Vec<String>,
+}
+
+/// When the user is asked before the panel's agent does something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentApproval {
+    /// Before it opens, clicks or types, and before each system tool.
+    #[default]
+    Ask,
+    /// Only before system tools.
+    AllowBrowser,
+    /// Never.
+    AllowAll,
 }
 
 impl Default for Settings {
@@ -78,6 +104,7 @@ impl Default for Settings {
             .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
             .unwrap_or_else(|| "Downloads".into());
         Settings {
+            language: "system".into(),
             theme: Theme::Dark,
             color_theme: ColorTheme::Default,
             search_engine: "google".into(),
@@ -93,6 +120,9 @@ impl Default for Settings {
             send_do_not_track: false,
             restore_after_crash: true,
             default_zoom_percent: 100,
+            spellcheck: true,
+            spellcheck_languages: crate::spell::default_languages(&crate::spell::system_locale()),
+            reader: crate::reader::Prefs::default(),
             tab_sleep_minutes: 60,
             system_titlebar: false,
             vertical_tabs: ferrite_mcp::edition::MCP_EDITION,
@@ -106,6 +136,8 @@ impl Default for Settings {
             // The MCP edition is for AI clients: control is on from the start.
             mcp_enabled: ferrite_mcp::edition::MCP_EDITION,
             mcp_allow_evaluate: ferrite_mcp::edition::MCP_EDITION,
+            agent_approval: AgentApproval::Ask,
+            extensions_unpinned: Vec::new(),
         }
     }
 }
@@ -162,12 +194,18 @@ impl Settings {
             sites.dedup();
             sites
         };
+        if !crate::i18n::LANGUAGES.iter().any(|l| l.0 == next.language) {
+            next.language = "system".into();
+        }
+        next.spellcheck_languages = crate::spell::normalize(&next.spellcheck_languages);
+        next.default_zoom_percent = next.default_zoom_percent.clamp(25, 500);
+        next.reader.size = crate::reader::snap_size(next.reader.size);
         next.adblock_exceptions = site_list(&next.adblock_exceptions);
         next.proton_pass_never_save = site_list(&next.proton_pass_never_save);
         next.proton_pass_vault = next.proton_pass_vault.trim().to_string();
         if !next.proton_pass_vault.is_empty() && !crate::passcli::valid_id(&next.proton_pass_vault)
         {
-            bail!("invalid vault id");
+            bail!(tr("invalid vault id"));
         }
         *self = next;
         Ok(())
@@ -268,6 +306,21 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.default_zoom_percent, 125);
         assert_eq!(s.startup, StartupMode::NewTab);
+    }
+
+    #[test]
+    fn spelling_zoom_and_reader() {
+        let mut s = Settings::default();
+        assert!(s.spellcheck && !s.spellcheck_languages.is_empty());
+        s.apply_patch(&json!({"spellcheck_languages":["sv-SE","nope","sv-SE"],
+            "default_zoom_percent":9000,"reader":{"size":100,"look":"sepia"}}))
+            .unwrap();
+        assert_eq!(s.spellcheck_languages, vec!["sv-SE"]);
+        assert_eq!(s.default_zoom_percent, 500);
+        assert_eq!(s.reader.size, 32);
+        assert_eq!(s.reader.look, crate::reader::Look::Sepia);
+        assert_eq!(s.reader.font, crate::reader::Font::Serif);
+        assert!(s.apply_patch(&json!({"reader":{"font":"comic"}})).is_err());
     }
 
     #[test]

@@ -9,6 +9,8 @@ pub use task::*;
 
 /// The internal scheme used for the browser UI and internal pages.
 pub const SCHEME: &str = "ferrite";
+/// Reader view pages: an origin of their own, without any privilege.
+pub const READER_SCHEME: &str = "ferrite-reader";
 
 pub fn cef_str(s: &str) -> cef::CefString {
     cef::CefString::from(s)

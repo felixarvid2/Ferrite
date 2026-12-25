@@ -1,0 +1,26 @@
+[package]
+name = "ferrite-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sync between Ferrite devices on the home network: replica, merge and encrypted connections."
+
+# Also built for Android (android/rust): pure Rust, std threads, no C code.
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
+# Noise handshake and transport with the Rust crypto backends only.
+snow = { version = "0.10", default-features = false, features = ["std", "default-resolver", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+blake2 = "0.11"
+getrandom = "0.4"
+base64 = "0.22"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

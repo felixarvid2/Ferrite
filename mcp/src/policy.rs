@@ -33,13 +33,28 @@ pub fn check_url(input: &str) -> Result<String, String> {
 /// May a page at this (live) URL be read or driven? Web pages and the blank
 /// placeholder; never internal, file or other special pages. The empty
 /// string is not allowed: a tab without a document has nothing to control.
+/// Nor is the extension store: what is installed there can read every page.
 pub fn page_allowed(url: &str) -> bool {
     if url == "about:blank" {
         return true;
     }
     match Url::parse(url) {
-        Ok(u) => matches!(u.scheme(), "http" | "https") && u.host_str().is_some(),
+        Ok(u) => matches!(u.scheme(), "http" | "https") && u.host_str().is_some() && !is_store(&u),
         Err(_) => false,
+    }
+}
+
+/// Is this address in the Chrome Web Store?
+pub fn is_store_url(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| is_store(&u))
+}
+
+/// The Chrome Web Store, at its present and its old address.
+fn is_store(url: &Url) -> bool {
+    match url.host_str().map(|h| h.trim_end_matches('.')) {
+        Some("chromewebstore.google.com") => true,
+        Some("chrome.google.com") => url.path().starts_with("/webstore"),
+        _ => false,
     }
 }
 
@@ -201,6 +216,7 @@ mod tests {
     fn live_pages() {
         assert!(page_allowed("https://a.com/x"));
         assert!(page_allowed("about:blank"));
+        assert!(page_allowed("https://chrome.google.com/"));
         for bad in [
             "",
             "ferrite://settings/",
@@ -208,6 +224,9 @@ mod tests {
             "chrome-error://chromewebdata/",
             "data:text/plain,x",
             "about:blank#a",
+            "https://chromewebstore.google.com/detail/x",
+            "https://chromewebstore.google.com./",
+            "https://CHROME.google.com/webstore/detail/x",
         ] {
             assert!(!page_allowed(bad), "{bad:?}");
         }

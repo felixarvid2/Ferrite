@@ -3,6 +3,8 @@ package se.ferrite.browser
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
+import org.json.JSONObject
+import se.ferrite.browser.sync.SharedSettings
 
 /** App settings in the default preferences file, which the settings screen edits directly. */
 class Settings(ctx: Context) {
@@ -55,6 +57,35 @@ class Settings(ctx: Context) {
         get() = prefs.getBoolean(ASKED_NOTIFICATIONS, false)
         set(v) = prefs.edit().putBoolean(ASKED_NOTIFICATIONS, v).apply()
 
+    /** Pages sent from other devices arrive also while Ferrite is closed. */
+    var backgroundReceive: Boolean
+        get() = prefs.getBoolean(SYNC_BACKGROUND, false)
+        set(v) = prefs.edit().putBoolean(SYNC_BACKGROUND, v).apply()
+
+    /** The settings shared between devices, as they are stored. */
+    fun shared() = SharedSettings(
+        prefs.getString(SEARCH_ENGINE, null) ?: SearchEngine.GOOGLE.id,
+        prefs.getString(HOMEPAGE, "").orEmpty(),
+        prefs.getString(SYNC_BLANK_HOMEPAGE, null) ?: SharedSettings.NEW_TAB,
+        prefs.getBoolean(ADBLOCK, true),
+        prefs.getStringSet(EXCEPTIONS, emptySet()).orEmpty().toSet(),
+    )
+
+    /** Take over [changes] from another device. Blocks until stored; in effect at once. */
+    fun applyShared(changes: JSONObject) {
+        val s = shared().with(changes)
+        val stored = prefs.edit()
+            .putString(SEARCH_ENGINE, s.searchEngine)
+            .putString(HOMEPAGE, s.homepage)
+            .putString(SYNC_BLANK_HOMEPAGE, s.blankHomepage)
+            .putBoolean(ADBLOCK, s.adblock)
+            .putStringSet(EXCEPTIONS, s.exceptions.toHashSet())
+            .commit()
+        check(stored) { "the settings could not be saved" }
+        adblockCached = s.adblock
+        exceptionsCached = s.exceptions
+    }
+
     var lastUpdateCheck: Long
         get() = prefs.getLong(LAST_UPDATE_CHECK, 0)
         set(v) = prefs.edit().putLong(LAST_UPDATE_CHECK, v).apply()
@@ -95,6 +126,9 @@ class Settings(ctx: Context) {
         const val UPDATE_CHECK = "update_check"
         const val BACKGROUND_PLAY = "background_play"
         const val PICTURE_IN_PICTURE = "picture_in_picture"
+        private const val SYNC_BACKGROUND = "sync_background"
+        private const val SYNC_BLANK_HOMEPAGE = "sync_homepage_blank"
+        val SHARED_KEYS = setOf(SEARCH_ENGINE, HOMEPAGE, ADBLOCK, EXCEPTIONS)
         private const val ASKED_NOTIFICATIONS = "asked_notifications"
         private const val LAST_UPDATE_CHECK = "last_update_check"
         private const val UPDATE_VERSION = "update_version"

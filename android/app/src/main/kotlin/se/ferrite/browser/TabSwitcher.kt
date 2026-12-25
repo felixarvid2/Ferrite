@@ -35,7 +35,7 @@ object TabSwitcher {
 
         override fun onBindViewHolder(h: Holder, position: Int) {
             val tab = a.tabs[position]
-            h.title.text = tab.displayTitle
+            h.title.text = tab.displayTitle(a)
             h.subtitle.text = if (tab.isBlank) "" else tab.url
             h.icon.setImageBitmap(tab.favicon)
             if (tab.favicon == null) h.icon.setImageResource(R.drawable.ic_shield)
