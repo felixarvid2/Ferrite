@@ -7,7 +7,7 @@ import android.webkit.WebView
 
 /** "Clear browsing data". */
 object BrowsingData {
-    val labels = arrayOf("Browsing history", "Cookies and site data", "Cached files", "Site permissions (location, camera, microphone)")
+    val labels = listOf(R.string.data_history, R.string.data_cookies, R.string.data_cache, R.string.data_permissions)
 
     fun clear(ctx: Context, which: BooleanArray) {
         val app = ctx.app

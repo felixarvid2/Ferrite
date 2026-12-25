@@ -164,7 +164,7 @@ class SyncActivity : AppCompatActivity() {
                 .setTitle(getString(R.string.sync_remove_title, d.name))
                 .setMessage(R.string.sync_remove_message)
                 .setPositiveButton(R.string.sync_remove) { _, _ -> SyncManager.forget(d.id) }
-                .setNegativeButton(R.string.sync_cancel, null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -188,7 +188,7 @@ class SyncActivity : AppCompatActivity() {
                 .setTitle(R.string.sync_enter_code)
                 .setView(input)
                 .setPositiveButton(R.string.sync_pair) { _, _ -> pair(input.text.toString()) }
-                .setNegativeButton(R.string.sync_cancel, null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -198,7 +198,7 @@ class SyncActivity : AppCompatActivity() {
             SyncManager.pair(code) { result ->
                 val text = result.fold(
                     { ctx.getString(R.string.sync_paired_with, it.name) },
-                    { ctx.getString(R.string.sync_pair_failed, it.message.orEmpty()) },
+                    { ctx.getString(syncErrorText(it.message)) },
                 )
                 Toast.makeText(ctx, text, Toast.LENGTH_LONG).show()
             }

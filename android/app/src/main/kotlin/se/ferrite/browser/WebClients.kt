@@ -89,14 +89,14 @@ class TabClient(private val a: BrowserActivity, private val tab: Tab) : WebViewC
         if (!request.isForMainFrame) return
         // ERR_ABORTED-style cancellations (-3 is ERROR_UNKNOWN for downloads and handled navigations) show nothing.
         if (error.errorCode == ERROR_UNKNOWN) return
-        showErrorPage(view, request.url.toString(), error.description?.toString() ?: "The page could not be loaded.")
+        showErrorPage(view, request.url.toString(), error.description?.toString() ?: a.getString(R.string.error_page_load_failed))
     }
 
     // Certificate errors are never bypassed.
     override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
         handler.cancel()
         if (error.url == tab.topUrl) {
-            showErrorPage(view, error.url, "The site's security certificate is not trusted, so Ferrite did not connect.")
+            showErrorPage(view, error.url, a.getString(R.string.error_page_certificate))
         }
     }
 
@@ -107,14 +107,15 @@ class TabClient(private val a: BrowserActivity, private val tab: Tab) : WebViewC
 
     private fun showErrorPage(view: WebView, url: String, message: String) {
         val esc = { s: String -> s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+        val text = { id: Int -> esc(a.getString(id)) }
         val html = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-            <title>Can't open page</title><style>
+            <title>${text(R.string.error_page_title)}</title><style>
             body{font-family:sans-serif;margin:0;padding:32px 24px;background:#fff;color:#1b1b1f}
             @media(prefers-color-scheme:dark){body{background:#121214;color:#e4e1e6}a{color:#b7c1ff}}
             h1{font-size:22px}p{line-height:1.5;word-break:break-word}</style></head><body>
-            <h1>This page can't be opened</h1><p>${esc(message)}</p><p>${esc(url)}</p>
-            <p><a href="${esc(url)}">Try again</a></p></body></html>"""
+            <h1>${text(R.string.error_page_heading)}</h1><p>${esc(message)}</p><p>${esc(url)}</p>
+            <p><a href="${esc(url)}">${text(R.string.error_page_retry)}</a></p></body></html>"""
         view.loadDataWithBaseURL(url, html, "text/html", "utf-8", url)
     }
 

@@ -52,8 +52,8 @@ class MediaService : Service() {
         instance = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Media playback", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Controls for audio and video that keep playing in the background"
+            NotificationChannel(CHANNEL, getString(R.string.media_channel), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.media_channel_description)
                 setShowBadge(false)
             },
         )
@@ -167,13 +167,13 @@ class MediaService : Service() {
             .setOngoing(playing)
             .setShowWhen(false)
             .setCategory(Notification.CATEGORY_TRANSPORT)
-            .addAction(action(android.R.drawable.ic_media_rew, "Back 10 seconds", ACTION_REWIND))
+            .addAction(action(android.R.drawable.ic_media_rew, resources.getQuantityString(R.plurals.media_back, SEEK, SEEK), ACTION_REWIND))
             .addAction(
-                if (playing) action(android.R.drawable.ic_media_pause, "Pause", ACTION_PAUSE)
-                else action(android.R.drawable.ic_media_play, "Play", ACTION_PLAY),
+                if (playing) action(android.R.drawable.ic_media_pause, getString(R.string.media_pause), ACTION_PAUSE)
+                else action(android.R.drawable.ic_media_play, getString(R.string.media_play), ACTION_PLAY),
             )
-            .addAction(action(android.R.drawable.ic_media_ff, "Forward 10 seconds", ACTION_FORWARD))
-            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, "Close", ACTION_CLOSE))
+            .addAction(action(android.R.drawable.ic_media_ff, resources.getQuantityString(R.plurals.media_forward, SEEK, SEEK), ACTION_FORWARD))
+            .addAction(action(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.close), ACTION_CLOSE))
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .build()
     }

@@ -23,7 +23,7 @@ class NewTabView(private val ctx: Context, private val open: (String) -> Unit) {
     fun refresh(db: Db) {
         column.removeAllViews()
         column.addView(TextView(ctx).apply {
-            text = "Ferrite"
+            setText(R.string.app_name)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -32,7 +32,7 @@ class NewTabView(private val ctx: Context, private val open: (String) -> Unit) {
         val sites = (db.bookmarks("").take(8) + db.topSites(12)).distinctBy { it.url }.take(12)
         if (sites.isEmpty()) {
             column.addView(TextView(ctx).apply {
-                text = "Type an address or a search in the bar above. The sites you visit most appear here."
+                setText(R.string.new_tab_hint)
                 gravity = Gravity.CENTER
             })
             return
