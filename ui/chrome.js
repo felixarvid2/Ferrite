@@ -26,6 +26,9 @@ const INFO = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" s
 const ICON_SVG = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor"/><path d="M6 11V5h4.2M6 8h3.2"/></svg>';
 const WARN = '<svg viewBox="0 0 16 16"><path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.1"/></svg>';
 
+// As ferrite_core::reader::SIZES.
+const READER_SIZES = [15, 16, 17, 19, 21, 23, 26, 29, 32];
+
 // ---------------------------------------------------------------- height
 let lastHeight = 0;
 function reportHeight() {
@@ -296,11 +299,24 @@ function renderNav() {
   const sec = $("security");
   if (!nav.display_url) nav = Object.assign({}, nav, { security: "" }); // New Tab page: no chip
   sec.className = nav.security || "";
-  sec.innerHTML = { secure: LOCK, insecure: WARN + "Not secure", error: WARN + "Not private", internal: "", local: INFO + "File" }[nav.security] || "";
-  sec.title = { secure: "Connection is secure (HTTPS)", insecure: "This connection is not encrypted", error: "The certificate of this site is not valid", local: "Local file" }[nav.security] || "";
+  sec.innerHTML = { secure: LOCK, insecure: WARN + "Not secure", error: WARN + "Not private", internal: "", local: INFO + "File", reader: INFO + "Reader" }[nav.security] || "";
+  sec.title = { secure: "Connection is secure (HTTPS)", insecure: "This connection is not encrypted", error: "The certificate of this site is not valid", local: "Local file", reader: "A simplified copy of the page, made by Ferrite" }[nav.security] || "";
   const zoom = $("zoom");
-  zoom.hidden = !nav.zoom || nav.zoom === 100;
+  zoom.hidden = !nav.zoom || nav.zoom === nav.zoom_default;
   zoom.textContent = (nav.zoom || 100) + "%";
+  const reader = $("reader");
+  reader.hidden = !(nav.readerable || nav.reader);
+  reader.classList.toggle("on", !!nav.reader);
+  reader.title = nav.reader ? "Close reader view (Esc)" : "Reader view (F9)";
+  reader.setAttribute("aria-pressed", String(!!nav.reader));
+  const prefs = state.reader_prefs;
+  $("readerbar").hidden = !prefs;
+  if (prefs) {
+    for (const group of document.querySelectorAll("#readerbar [data-pref]"))
+      for (const b of group.children) b.setAttribute("aria-pressed", String(b.dataset.value === prefs[group.dataset.pref]));
+    $("rb-smaller").disabled = prefs.size <= READER_SIZES[0];
+    $("rb-larger").disabled = prefs.size >= READER_SIZES[READER_SIZES.length - 1];
+  }
   $("star").classList.toggle("on", !!nav.bookmarked);
   const bl = state.blocking || {};
   const shield = $("shield");
@@ -456,6 +472,11 @@ window.ferrite = {
     renderTabs(); renderWorkspace(); renderNav(); renderBookmarks(); renderConfirm(); renderPrompts(); renderDownloads();
     reportHeight();
   },
+  pickSuggestion(p) {
+    const item = !SIDE && p && suggestions[p.index];
+    if (item) openSuggestion(item, p.new_tab);
+  },
+  hideSuggest() { if (!SIDE) hideSuggest(); },
   focusOmnibox() {
     if (SIDE) return;
     const a = $("address");
@@ -514,6 +535,25 @@ $("extensions").onclick = () => { const r = $("extensions").getBoundingClientRec
 $("agent").onclick = () => cmd("ask_agent");
 $("downloads").onclick = () => cmd("downloads");
 $("zoom").onclick = () => cmd("zoom_reset");
+$("reader").onclick = () => cmd("reader_mode");
+$("rb-close").onclick = () => cmd("reader_mode");
+const readerPref = patch => api("reader_prefs", { patch });
+const readerSize = step => {
+  if (!state || !state.reader_prefs) return;
+  const i = READER_SIZES.indexOf(state.reader_prefs.size);
+  const size = READER_SIZES[Math.max(0, Math.min(READER_SIZES.length - 1, i + step))];
+  if (size) readerPref({ size });
+};
+$("rb-smaller").onclick = () => readerSize(-1);
+$("rb-larger").onclick = () => readerSize(1);
+for (const group of document.querySelectorAll("#readerbar [data-pref]"))
+  for (const b of group.children) b.onclick = () => readerPref({ [group.dataset.pref]: b.dataset.value });
+// Esc in the toolbar leaves reader view too (in a field it has its own meaning).
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest("input") && state && state.nav && state.nav.reader) cmd("reader_mode");
+});
+// Ctrl+wheel would zoom Ferrite's own toolbar, and Chromium would remember it.
+document.addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 $("menu").onclick = () => { const r = $("menu").getBoundingClientRect(); api("menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("crash-reload").onclick = () => cmd("reload");
 $("ai-stop").onclick = () => { const t = Number($("aibar").dataset.tab); if (t) api("ai_stop", { tab: t }); };
@@ -528,8 +568,10 @@ $("win-close").onclick = () => api("window", { action: "close" });
 
 // ---------------------------------------------------------------- omnibox
 const address = $("address");
-address.addEventListener("focus", () => { setTimeout(() => address.select(), 0); });
-address.addEventListener("blur", () => { setTimeout(() => { editing = false; hideSuggest(); if (state) renderNav(); }, 150); });
+let blurTimer = 0;
+address.addEventListener("focus", () => { clearTimeout(blurTimer); setTimeout(() => address.select(), 0); if (!SIDE) api("suggest_prepare").catch(() => {}); });
+// A moment's grace: a click on the list must arrive before it is closed.
+address.addEventListener("blur", () => { blurTimer = setTimeout(() => { editing = false; hideSuggest(); if (state) renderNav(); }, 150); });
 address.addEventListener("input", e => {
   editing = true;
   const deleting = e.inputType && e.inputType.startsWith("delete");
@@ -547,7 +589,7 @@ address.addEventListener("keydown", e => {
     api("focus_content");
   } else if (e.key === "Escape") {
     e.preventDefault();
-    if (!$("suggest").hidden) { hideSuggest(); address.value = typed; return; }
+    if (suggestions.length) { hideSuggest(); address.value = typed; return; }
     editing = false; renderNav(); address.select();
     api("focus_content");
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -576,36 +618,28 @@ function fetchSuggest(deleting) {
     }
   }).catch(() => {});
 }
+// The list is drawn by suggest.html in a view over the page, under the field.
+let suggestShown = false;
 function paintSuggest() {
-  const box = $("suggest");
-  box.style.setProperty("--sg-indent", Math.max(12, Math.round(address.getBoundingClientRect().left - 8 - 28)) + "px");
-  box.replaceChildren();
-  suggestions.forEach((s, i) => {
-    const row = el("div", "sg" + (i === sel ? " sel" : ""));
-    const k = el("span", "k");
-    if (s.kind === "search") k.innerHTML = '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="m10.5 10.5 3 3"/></svg>';
-    else if (s.kind === "bookmark") k.innerHTML = '<svg viewBox="0 0 16 16"><path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z"/></svg>';
-    else k.innerHTML = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor"/><path d="M8 4.5V8l2.5 1.5"/></svg>';
-    row.append(k, highlight(el("span", "t"), s.title || s.url, typed));
-    if (s.kind !== "search") row.append(el("span", "u", s.url));
-    row.addEventListener("mousedown", e => {
-      e.preventDefault();
-      editing = false; hideSuggest(); address.blur();
-      api("navigate", { input: s.url, new_tab: e.button === 1 });
-      api("focus_content");
-    });
-    box.append(row);
-  });
-  box.hidden = !suggestions.length;
-  reportHeight();
+  if (!suggestions.length) { closeList(); return; }
+  const r = $("omnibox").getBoundingClientRect();
+  suggestShown = true;
+  api("suggest_show", {
+    items: suggestions.map(s => ({ kind: s.kind, title: s.title, url: s.url })), sel, typed,
+    x: Math.round(r.left), y: Math.round(r.bottom) + 3, width: Math.round(r.width),
+  }).catch(() => {});
 }
-function highlight(node, text, q) {
-  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
-  if (i < 0) { node.textContent = text; return node; }
-  node.append(text.slice(0, i), el("mark", null, text.slice(i, i + q.length)), text.slice(i + q.length));
-  return node;
+function closeList() {
+  if (!suggestShown) return;
+  suggestShown = false;
+  api("suggest_hide").catch(() => {});
 }
-function hideSuggest() { suggestions = []; sel = -1; $("suggest").hidden = true; reportHeight(); }
+function openSuggestion(item, newTab) {
+  editing = false; hideSuggest(); address.blur();
+  api("navigate", { input: item.url, new_tab: newTab });
+  api("focus_content");
+}
+function hideSuggest() { suggestions = []; sel = -1; suggestSeq++; closeList(); }
 
 // ---------------------------------------------------------------- find bar
 const findInput = $("find-input");

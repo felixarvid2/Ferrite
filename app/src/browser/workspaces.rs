@@ -72,7 +72,9 @@ fn ready(s: &mut State, workspace: u32) {
         return;
     };
     theme::apply_to_context(s, Some(&ctx));
+    super::spellcheck::apply(s, Some(&ctx));
     s.ws_ready.insert(workspace);
+    super::zoom::workspace_ready(s, workspace, &ctx);
     let waiting = std::mem::take(&mut s.ws_waiting);
     for tab in waiting {
         let Some(t) = s.tabs.get(&tab) else { continue };

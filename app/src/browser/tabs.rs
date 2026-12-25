@@ -59,6 +59,9 @@ fn empty_tab(id: TabId, win: WinId, url: &str, opts: &NewTab) -> Tab {
         crashed: false,
         closing: false,
         zoom_percent: 100,
+        zoom_default: 100,
+        reader: None,
+        readerable: false,
         find: FindState::default(),
         media_video: false,
         media_audio: false,
@@ -350,6 +353,9 @@ pub fn activate(s: &mut State, win: WinId, tab: TabId) {
         g.collapsed = false;
     }
     let previous = w.active;
+    if previous != Some(tab) {
+        super::suggest::dismiss(s, win);
+    }
     if let Some(prev) = previous.filter(|p| *p != tab) {
         if let Some(t) = s.tabs.get_mut(&prev) {
             t.last_active = ferrite_core::now_ms();
@@ -550,6 +556,7 @@ pub fn put_into(s: &mut State, win: WinId, tab: TabId, workspace: u32) {
 
 pub fn tab_closed(s: &mut State, tab: TabId) {
     super::passwords::tab_closed(s, tab);
+    super::reader::forget(tab);
     s.sleep_checks.remove(&tab);
     let Some(t) = s.tabs.get(&tab) else { return };
     let (win, workspace, group) = (t.win, t.workspace, t.group);
@@ -935,6 +942,7 @@ fn sleep_if_safe(s: &mut State, tab: TabId, browser_id: i32, report: forms::Repo
 
 /// A sleeping tab's browser is gone: keep the tab as a lazy one.
 pub fn tab_slept(s: &mut State, tab: TabId) {
+    super::reader::forget(tab);
     let Some(t) = s.tabs.get_mut(&tab) else {
         return;
     };
@@ -947,6 +955,8 @@ pub fn tab_slept(s: &mut State, tab: TabId) {
     }
     if let Some(t) = s.tabs.get_mut(&tab) {
         t.browser = None;
+        t.reader = None;
+        t.readerable = false;
         t.discarding = false;
         t.loading = false;
     }

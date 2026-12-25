@@ -16,12 +16,15 @@ pub mod omnibox;
 pub mod passcli;
 pub mod permissions;
 pub mod profile;
+pub mod reader;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod spell;
 pub mod tab_groups;
 pub mod update;
 pub mod workspaces;
+pub mod zoom;
 
 use std::path::Path;
 

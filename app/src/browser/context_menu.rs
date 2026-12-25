@@ -3,6 +3,7 @@
 //! everyday entries are added here.
 
 use super::{agent, extension_hub, later, tabs, window, with_state};
+use crate::engine::read_string_list;
 use crate::engine::{cef_str, from_userfree};
 use cef::*;
 use ferrite_core::extension_ui::Click;
@@ -23,6 +24,11 @@ const ASK_AGENT: i32 = FIRST + 10;
 /// The entries of Chrome extensions, at most this many.
 const FIRST_OF_EXTENSIONS: i32 = FIRST + 100;
 const MOST_OF_EXTENSIONS: usize = 1500;
+const ADD_WORD: i32 = FIRST + 11;
+/// Spelling suggestions: this and the following ids.
+const SUGGESTION: i32 = FIRST + 20;
+const SUGGESTIONS: usize = 5;
+const NO_SUGGESTIONS: i32 = SUGGESTION + SUGGESTIONS as i32;
 
 thread_local! {
     /// What the extensions' entries in the open menu stand for.
@@ -65,6 +71,82 @@ pub fn make_handler() -> ContextMenuHandler {
 /// ferrite://, javascript:, data: or other schemes).
 fn is_web_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "ftp"))
+}
+
+fn suggestions(params: &ContextMenuParams) -> Vec<String> {
+    let mut list = CefStringList::new();
+    params.dictionary_suggestions(Some(&mut list));
+    let mut words = read_string_list(&mut list);
+    words.truncate(SUGGESTIONS);
+    words
+}
+
+/// Separators left at the edges or next to each other (hidden entries do not
+/// count: CEF keeps some between its own separators).
+fn tidy_separators(model: &mut MenuModel) {
+    let mut separator_before = true;
+    let mut last_separator = None;
+    let mut i = 0;
+    while i < model.count() {
+        let separator = model.type_at(i) == MenuItemType::SEPARATOR;
+        if separator && separator_before {
+            model.remove_at(i);
+            continue;
+        }
+        if separator || model.is_visible_at(i) != 0 {
+            separator_before = separator;
+            last_separator = separator.then_some(i);
+        }
+        i += 1;
+    }
+    if let Some(i) = last_separator {
+        model.remove_at(i);
+    }
+}
+
+/// Spelling goes first, in place of CEF's own entries further down. Words are
+/// not added to the dictionary from private or AI windows: it is on disk.
+fn spelling(params: &ContextMenuParams, model: &mut MenuModel, may_add: bool) {
+    use sys::cef_menu_id_t as id;
+    let theirs = [
+        id::MENU_ID_SPELLCHECK_SUGGESTION_0,
+        id::MENU_ID_SPELLCHECK_SUGGESTION_1,
+        id::MENU_ID_SPELLCHECK_SUGGESTION_2,
+        id::MENU_ID_SPELLCHECK_SUGGESTION_3,
+        id::MENU_ID_SPELLCHECK_SUGGESTION_4,
+        id::MENU_ID_NO_SPELLING_SUGGESTIONS,
+        id::MENU_ID_ADD_TO_DICTIONARY,
+    ];
+    for item in theirs {
+        model.remove(item as i32);
+    }
+    if from_userfree(&params.misspelled_word()).is_empty() {
+        return;
+    }
+    let mut at = 0;
+    let words = suggestions(params);
+    for (i, word) in words.iter().enumerate() {
+        model.insert_item_at(
+            at,
+            SUGGESTION + i as i32,
+            Some(&cef_str(&word.replace('&', "&&"))),
+        );
+        at += 1;
+    }
+    if words.is_empty() {
+        model.insert_item_at(
+            at,
+            NO_SUGGESTIONS,
+            Some(&cef_str("No spelling suggestions")),
+        );
+        model.set_enabled(NO_SUGGESTIONS, 0);
+        at += 1;
+    }
+    if may_add {
+        model.insert_item_at(at, ADD_WORD, Some(&cef_str("Add to dictionary")));
+        at += 1;
+    }
+    model.insert_separator_at(at);
 }
 
 fn short(text: &str) -> String {
@@ -136,6 +218,11 @@ wrap_context_menu_handler! {
             model: Option<&mut MenuModel>,
         ) {
             let (Some(params), Some(model)) = (params, model) else { return };
+            if params.is_editable() != 0 {
+                let id = browser.as_ref().map(|b| b.identifier()).unwrap_or(-1);
+                let may_add = with_state(|s| s.win_of_browser(id).is_some_and(|w| !s.is_ephemeral(w)));
+                spelling(params, model, may_add.unwrap_or(false));
+            }
             let link = from_userfree(&params.link_url());
             let selection = from_userfree(&params.selection_text());
             let is_image = params.media_type() == ContextMenuMediaType::IMAGE;
@@ -167,6 +254,8 @@ wrap_context_menu_handler! {
                 model.insert_separator_at(index);
             }
             add_extensions(model, browser_id, params);
+            // Removed entries can leave CEF's own separators behind.
+            tidy_separators(model);
             model.add_separator();
             model.add_item(INSPECT, Some(&cef_str("Inspect")));
         }
@@ -191,6 +280,17 @@ wrap_context_menu_handler! {
                 return 1;
             }
             match command_id {
+                ADD_WORD => {
+                    if let Some(host) = browser.host() {
+                        host.add_word_to_dictionary(Some(&cef_str(&from_userfree(&params.misspelled_word()))));
+                    }
+                }
+                n if (SUGGESTION..NO_SUGGESTIONS).contains(&n) => {
+                    let word = suggestions(params).into_iter().nth((n - SUGGESTION) as usize);
+                    if let (Some(host), Some(word)) = (browser.host(), word) {
+                        host.replace_misspelling(Some(&cef_str(&word)));
+                    }
+                }
                 OPEN_LINK_TAB | OPEN_IMAGE_TAB => {
                     let url = if command_id == OPEN_LINK_TAB { link } else { src };
                     later(move |s| {

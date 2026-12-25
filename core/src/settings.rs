@@ -43,6 +43,12 @@ pub struct Settings {
     pub send_do_not_track: bool,
     pub restore_after_crash: bool,
     pub default_zoom_percent: u32,
+    /// Underline misspelled words in text fields.
+    pub spellcheck: bool,
+    /// Codes from [`crate::spell::LANGUAGES`].
+    pub spellcheck_languages: Vec<String>,
+    /// Text size, font, width and colours of reader view.
+    pub reader: crate::reader::Prefs,
     /// Unload background tabs unused for this many minutes (0 = never).
     pub tab_sleep_minutes: u32,
     /// Use the desktop's title bar instead of Ferrite's tab strip.
@@ -110,6 +116,9 @@ impl Default for Settings {
             send_do_not_track: false,
             restore_after_crash: true,
             default_zoom_percent: 100,
+            spellcheck: true,
+            spellcheck_languages: crate::spell::default_languages(&crate::spell::system_locale()),
+            reader: crate::reader::Prefs::default(),
             tab_sleep_minutes: 60,
             system_titlebar: false,
             vertical_tabs: ferrite_mcp::edition::MCP_EDITION,
@@ -181,6 +190,9 @@ impl Settings {
             sites.dedup();
             sites
         };
+        next.spellcheck_languages = crate::spell::normalize(&next.spellcheck_languages);
+        next.default_zoom_percent = next.default_zoom_percent.clamp(25, 500);
+        next.reader.size = crate::reader::snap_size(next.reader.size);
         next.adblock_exceptions = site_list(&next.adblock_exceptions);
         next.proton_pass_never_save = site_list(&next.proton_pass_never_save);
         next.proton_pass_vault = next.proton_pass_vault.trim().to_string();
@@ -287,6 +299,21 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert_eq!(s.default_zoom_percent, 125);
         assert_eq!(s.startup, StartupMode::NewTab);
+    }
+
+    #[test]
+    fn spelling_zoom_and_reader() {
+        let mut s = Settings::default();
+        assert!(s.spellcheck && !s.spellcheck_languages.is_empty());
+        s.apply_patch(&json!({"spellcheck_languages":["sv-SE","nope","sv-SE"],
+            "default_zoom_percent":9000,"reader":{"size":100,"look":"sepia"}}))
+            .unwrap();
+        assert_eq!(s.spellcheck_languages, vec!["sv-SE"]);
+        assert_eq!(s.default_zoom_percent, 500);
+        assert_eq!(s.reader.size, 32);
+        assert_eq!(s.reader.look, crate::reader::Look::Sepia);
+        assert_eq!(s.reader.font, crate::reader::Font::Serif);
+        assert!(s.apply_patch(&json!({"reader":{"font":"comic"}})).is_err());
     }
 
     #[test]

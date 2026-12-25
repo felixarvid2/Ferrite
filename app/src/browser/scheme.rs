@@ -8,8 +8,8 @@
 //! * Web pages cannot navigate to ferrite:// pages (see [`navigation_allowed`]),
 //!   embed them in iframes, or load their files as subresources.
 
-use super::{api, assets, with_state};
-use crate::engine::{self, cef_str, from_userfree, SendBox, SCHEME};
+use super::{api, assets, reader, with_state};
+use crate::engine::{self, cef_str, from_userfree, SendBox, READER_SCHEME, SCHEME};
 use cef::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -65,17 +65,60 @@ pub fn navigation_allowed(current_url: &str, target: &str, is_main: bool) -> boo
 }
 
 pub fn register(ctx: Option<&RequestContext>) {
-    let mut factory = FerriteSchemeFactory::new();
-    let scheme = cef_str(SCHEME);
-    match ctx {
-        Some(ctx) => {
-            ctx.register_scheme_handler_factory(Some(&scheme), None, Some(&mut factory));
-        }
-        None => {
-            register_scheme_handler_factory(Some(&scheme), None, Some(&mut factory));
+    let mut own = FerriteSchemeFactory::new();
+    let mut reader = ReaderSchemeFactory::new();
+    for (scheme, factory) in [(SCHEME, &mut own), (READER_SCHEME, &mut reader)] {
+        let scheme = cef_str(scheme);
+        match ctx {
+            Some(ctx) => {
+                ctx.register_scheme_handler_factory(Some(&scheme), None, Some(factory));
+            }
+            None => {
+                register_scheme_handler_factory(Some(&scheme), None, Some(factory));
+            }
         }
     }
 }
+
+// Reader view: static pages of an article each. No API, no scripts.
+wrap_scheme_handler_factory! {
+    struct ReaderSchemeFactory;
+
+    impl SchemeHandlerFactory {
+        fn create(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _scheme_name: Option<&CefString>,
+            request: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            // Runs on the IO thread.
+            let (frame, request) = (frame?, request?);
+            if frame.is_main() == 0 {
+                return None;
+            }
+            let url = url::Url::parse(&from_userfree(&request.url())).ok()?;
+            if url.host_str() != Some("article") {
+                return None;
+            }
+            let reply = match reader::resource(url.path()) {
+                Some((mime, body)) => Reply { status: 200, mime: mime.into(), body, offset: 0 },
+                None => Reply {
+                    status: 404,
+                    mime: "text/plain".into(),
+                    body: b"This reader view is gone. Go back to the page.".to_vec(),
+                    offset: 0,
+                },
+            };
+            Some(FerriteResource::new(Arc::new(Mutex::new(reply)), None, Some(reader::CSP)))
+        }
+    }
+}
+
+/// Internal pages run only our own scripts.
+const UI_CSP: &str =
+    "default-src 'self' ferrite://app; img-src * data:; font-src 'self' ferrite://app; \
+    style-src 'self' ferrite://app 'unsafe-inline'; frame-ancestors 'none'";
 
 #[derive(Default)]
 struct Reply {
@@ -134,6 +177,7 @@ wrap_scheme_handler_factory! {
                         command: command.to_string(),
                         body,
                     }),
+                    None,
                 ));
             }
 
@@ -157,7 +201,7 @@ wrap_scheme_handler_factory! {
                 Some(body) => Reply { status: 200, mime: assets::mime_for(&name).into(), body, offset: 0 },
                 None => Reply { status: 404, mime: "text/plain".into(), body: b"not found".to_vec(), offset: 0 },
             };
-            Some(FerriteResource::new(Arc::new(Mutex::new(reply)), None))
+            Some(FerriteResource::new(Arc::new(Mutex::new(reply)), None, Some(UI_CSP)))
         }
     }
 }
@@ -193,6 +237,7 @@ wrap_resource_handler! {
     struct FerriteResource {
         reply: Arc<Mutex<Reply>>,
         call: Option<ApiCall>,
+        csp: Option<&'static str>,
     }
 
     impl ResourceHandler {
@@ -243,13 +288,13 @@ wrap_resource_handler! {
                 response.set_mime_type(Some(&cef_str(&r.mime)));
                 response.set_header_by_name(Some(&cef_str("Cache-Control")), Some(&cef_str("no-store")), 1);
                 response.set_header_by_name(Some(&cef_str("X-Content-Type-Options")), Some(&cef_str("nosniff")), 1);
-                if r.mime == "text/html" {
-                    // Internal pages run only our own scripts.
+                if let Some(csp) = self.csp.filter(|_| r.mime == "text/html") {
                     response.set_header_by_name(
                         Some(&cef_str("Content-Security-Policy")),
-                        Some(&cef_str("default-src 'self' ferrite://app; img-src * data:; font-src 'self' ferrite://app; style-src 'self' ferrite://app 'unsafe-inline'; frame-ancestors 'none'")),
+                        Some(&cef_str(csp)),
                         1,
                     );
+                    response.set_header_by_name(Some(&cef_str("Referrer-Policy")), Some(&cef_str("no-referrer")), 1);
                 }
             }
             if let Some(len) = response_length {
@@ -317,6 +362,13 @@ mod tests {
         assert!(navigation_allowed(
             "https://a.example/",
             "ferrite://history/",
+            true
+        ));
+        // Reader view is not an internal page, and may open none.
+        assert!(!is_internal("ferrite-reader://article/abc"));
+        assert!(!navigation_allowed(
+            "ferrite-reader://article/abc",
+            "ferrite://settings/",
             true
         ));
         // Single use.

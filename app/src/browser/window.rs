@@ -10,7 +10,9 @@
 //! With vertical tabs or the AI agent the content sits in a horizontal box:
 //! `[tab sidebar | content | agent panel]`.
 
-use super::{agent, later, next_id, tabs, theme, with_state, BrowserRef, State, TabId, Win, WinId};
+use super::{
+    agent, later, next_id, suggest, tabs, theme, with_state, BrowserRef, State, TabId, Win, WinId,
+};
 use crate::engine::{self, cef_str};
 use cef::*;
 use ferrite_core::closed_tabs::ClosedTabs;
@@ -203,6 +205,7 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             side_browser: None,
             row,
             agent: agent::Side::default(),
+            suggest: suggest::Suggest::default(),
             content: content.clone(),
             tabs: Vec::new(),
             active: None,
@@ -300,6 +303,9 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
         w.window = window;
     }
     s.last_window_focus = Some(id);
+    if init.private || init.ai.is_some() {
+        super::zoom::watch(s);
+    }
     s.schedule_session_save();
     Some(id)
 }
@@ -408,6 +414,7 @@ fn window_destroyed(s: &mut State, win: WinId) {
     };
     for tab in w.all_tabs() {
         s.sleep_checks.remove(&tab);
+        super::reader::forget(tab);
         if let Some(t) = s.tabs.remove(&tab) {
             if let Some(b) = &t.browser {
                 // The browser closes with the view hierarchy; keep the id
@@ -419,14 +426,19 @@ fn window_destroyed(s: &mut State, win: WinId) {
     if let Some(b) = &w.ui_browser {
         s.browsers.remove(&b.identifier());
     }
+    if let Some(b) = &w.suggest.browser {
+        s.browsers.remove(&b.identifier());
+    }
     let windows = &s.windows;
     s.ai_contexts
         .retain(|who, _| windows.values().any(|w| w.ai == Some(*who)));
     // The conversation in its panel ended with it.
     super::drive::end(s, win);
     super::extensions::window_gone(s, win);
+    super::zoom::window_gone(s);
     if !s.windows.values().any(|w| w.private) {
         s.private_context = None;
+        s.private_reader = None;
     }
     if !s.windows.values().any(|w| w.private || w.ai.is_some()) {
         // Forget private browsing traces kept in memory.
@@ -486,6 +498,10 @@ pub fn set_html_fullscreen(s: &mut State, win: WinId, fullscreen: bool) {
         return;
     };
     w.html_fullscreen = fullscreen;
+    suggest::dismiss(s, win);
+    let Some(w) = s.windows.get_mut(&win) else {
+        return;
+    };
     w.ui_view.set_visible(!fullscreen as i32);
     if let Some(side) = &w.side_view {
         side.set_visible(!fullscreen as i32);
@@ -651,6 +667,7 @@ wrap_window_delegate! {
             let win = self.win_id;
             later(move |s| {
                 super::extensions::window_changed(s, win);
+                suggest::dismiss(s, win);
                 s.schedule_session_save();
             });
         }
@@ -690,12 +707,14 @@ pub enum Role {
     Side,
     /// The AI agent's panel.
     Agent,
+    /// The address bar's suggestion list, over the page.
+    Suggest,
 }
 
 impl Role {
     fn width(self) -> i32 {
         match self {
-            Role::Strip => 0,
+            Role::Strip | Role::Suggest => 0,
             Role::Side => SIDE_WIDTH,
             Role::Agent => AGENT_WIDTH,
         }
@@ -711,12 +730,15 @@ wrap_browser_view_delegate! {
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            if self.role != Role::Strip {
+            if matches!(self.role, Role::Side | Role::Agent) {
                 return Size { width: self.role.width(), height: 100 };
             }
             Size { width: 800, height: self.height.get() }
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
+            if self.role == Role::Suggest {
+                return Size { width: 100, height: 20 };
+            }
             if self.role != Role::Strip {
                 return Size { width: self.role.width(), height: 50 };
             }
@@ -729,6 +751,9 @@ wrap_browser_view_delegate! {
             let Some(browser) = browser.cloned() else { return };
             let (win, role) = (self.win_id, self.role);
             later(move |s| {
+                if role == Role::Suggest {
+                    return suggest::created(s, win, browser);
+                }
                 let known = if role == Role::Agent { BrowserRef::Agent(win) } else { BrowserRef::Ui(win) };
                 s.browsers.insert(browser.identifier(), known);
                 if let Some(w) = s.windows.get_mut(&win) {
@@ -736,6 +761,7 @@ wrap_browser_view_delegate! {
                         Role::Strip => w.ui_browser = Some(browser),
                         Role::Side => w.side_browser = Some(browser),
                         Role::Agent => w.agent.browser = Some(browser),
+                        Role::Suggest => {}
                     }
                 }
                 super::extension_hub::host(s);

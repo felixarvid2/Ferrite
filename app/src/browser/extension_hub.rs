@@ -440,13 +440,13 @@ fn tabs_for(s: &State, extension: &str) -> Value {
                 "active": w.active == Some(*tab),
                 "pinned": t.pinned,
                 "loading": t.loading,
-                "own": scheme::is_internal(&t.url) || t.url.is_empty(),
+                "own": scheme::is_internal(&t.url) || t.url.is_empty() || t.reader.is_some(),
                 // Says that the address or title is another, not which.
                 "mark": format!("{:x}", hub.salt.hash_one((&t.url, &t.title, &t.favicon))),
             }));
             if granted
                 .and_then(|g| g.get(tab))
-                .is_some_and(|site| Some(site) == site_of(&t.url).as_ref())
+                .is_some_and(|site| Some(site) == site_of(&t.url).as_ref() && t.reader.is_none())
             {
                 open.insert(
                     number.to_string(),
@@ -533,7 +533,7 @@ pub fn grant(s: &mut State, extension: &str, tab: Option<TabId>) {
     let Some(t) = tab.and_then(|t| s.tabs.get(&t)) else {
         return;
     };
-    if t.ai != ferrite_mcp::policy::Control::None {
+    if t.ai != ferrite_mcp::policy::Control::None || t.reader.is_some() {
         return;
     }
     if let Some(site) = site_of(&t.url) {
@@ -554,7 +554,9 @@ fn may_use(s: &State, extension: &str, tab: TabId) -> bool {
     let t = s.tabs.get(&tab);
     site.is_some()
         && t.is_some_and(|t| {
-            t.ai == ferrite_mcp::policy::Control::None && site_of(&t.url).as_ref() == site
+            t.ai == ferrite_mcp::policy::Control::None
+                && t.reader.is_none()
+                && site_of(&t.url).as_ref() == site
         })
 }
 
@@ -1023,7 +1025,7 @@ pub fn sections(s: &State, browser_id: i32, click: &Click) -> Vec<Section> {
         .win_of_browser(browser_id)
         .is_some_and(|w| extensions::has_extensions(s, w));
     let tab = s.tab_of_browser(browser_id).and_then(|t| s.tabs.get(&t));
-    if !has || !tab.is_some_and(|t| !scheme::is_internal(&t.url)) {
+    if !has || !tab.is_some_and(|t| !scheme::is_internal(&t.url) && t.reader.is_none()) {
         return Vec::new();
     }
     let list = s.extensions.list.iter().filter(|e| e.enabled);
