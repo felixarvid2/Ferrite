@@ -63,6 +63,7 @@ impl Host for Mem {
 struct Device {
     dir: tempfile::TempDir,
     host: Arc<Mem>,
+    engine: Option<Arc<Engine>>,
     service: Option<Service>,
 }
 
@@ -81,6 +82,7 @@ impl Device {
         let mut d = Device {
             dir: tempfile::tempdir().unwrap(),
             host: Arc::default(),
+            engine: None,
             service: None,
         };
         d.start(opts);
@@ -89,6 +91,7 @@ impl Device {
 
     fn start(&mut self, opts: Options) {
         let engine = Arc::new(Engine::open(self.dir.path(), "dev ice", "computer").unwrap());
+        self.engine = Some(engine.clone());
         self.service = Some(Service::start(engine, self.host.clone(), opts).unwrap());
     }
 
@@ -312,15 +315,22 @@ fn finds_a_moved_computer_by_udp() {
     drop(squatter);
     a.bookmark("found");
 
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+
     // Only a device with the pair key gets an answer.
     let peers: serde_json::Value =
         serde_json::from_slice(&std::fs::read(b.dir.path().join("peers.json")).unwrap()).unwrap();
     let pair_key = unb64(peers["peers"][0]["pair_key"].as_str().unwrap());
-    let ask = |key: &[u8]| {
-        let nonce = [7u8; 16];
+    let ask = |key: &[u8], nonce: u8, sent: u64| {
+        let nonce = [nonce; 16];
+        let time = sent.to_be_bytes();
         let mut mac = <blake2::Blake2sMac256 as KeyInit>::new_from_slice(key).unwrap();
         mac.update(&nonce);
-        let query = [&b"FSQ1"[..], &nonce, &mac.finalize().into_bytes()].concat();
+        mac.update(&time);
+        let query = [&b"FSQ1"[..], &nonce, &time, &mac.finalize().into_bytes()].concat();
         let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
         udp.set_read_timeout(Some(Duration::from_millis(500)))
             .unwrap();
@@ -328,8 +338,10 @@ fn finds_a_moved_computer_by_udp() {
         let mut buf = [0; 128];
         udp.recv(&mut buf).ok().map(|n| buf[..n].to_vec())
     };
-    assert!(ask(&[9; 32]).is_none());
-    let answer = ask(&pair_key).expect("an answer");
+    assert!(ask(&[9; 32], 7, now).is_none());
+    let answer = ask(&pair_key, 7, now).expect("an answer");
+    assert!(ask(&pair_key, 7, now).is_none(), "a replay");
+    assert!(ask(&pair_key, 8, now - 2 * 3600 * 1000).is_none(), "old");
     assert_eq!(&answer[..4], b"FSA1");
     assert_eq!(u16::from_be_bytes([answer[20], answer[21]]), new);
 
@@ -355,20 +367,16 @@ fn a_code_works_once() {
 }
 
 #[test]
-fn wrong_secrets_void_the_code() {
+fn wrong_secrets_do_not_void_the_code() {
     let (a, b) = (Device::new(options()), Device::new(options()));
     let code = a.s().start_pairing().unwrap().text;
     let wrong = code.replace(field(&code, "s"), &b64(&[5; 32]));
-    for _ in 0..4 {
+    for _ in 0..8 {
         assert!(b.s().pair(&wrong).is_err());
+        thread::sleep(Duration::from_millis(30));
     }
-    assert_eq!(a.count(|s| *s == Status::PairingVoid), 0);
-    assert!(b.s().pair(&wrong).is_err());
-    wait("void", || a.count(|s| *s == Status::PairingVoid) == 1);
-    assert!(b.s().pair(&code).is_err());
-    assert!(a.s().peers().is_empty() && b.s().peers().is_empty());
-    // With no peer and no code nothing listens.
-    wait("closed", || a.s().port().is_none());
+    b.s().pair(&code).unwrap();
+    assert_eq!(a.s().peers().len(), 1);
 }
 
 #[test]
@@ -432,8 +440,8 @@ fn strangers_get_nothing() {
     assert!(started.elapsed() < Duration::from_secs(3));
     trickle.join().unwrap();
 
-    // Only eight at a time.
-    let held: Vec<TcpStream> = (0..8).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    // Only three at a time from one address without a proven key.
+    let held: Vec<TcpStream> = (0..3).map(|_| TcpStream::connect(addr).unwrap()).collect();
     thread::sleep(Duration::from_millis(100));
     let started = Instant::now();
     assert!(drain(TcpStream::connect(addr).unwrap()).is_empty());
@@ -522,10 +530,8 @@ fn a_replayed_connection_gets_no_further_than_the_handshake() {
     for (i, bytes) in recorded.iter().enumerate() {
         let mut replay = TcpStream::connect(address(&code)).unwrap();
         let _ = replay.write_all(bytes);
-        let reply = drain(replay);
-        // The used code is not answered at all; the later handshake gets the
-        // second handshake message (48 bytes) and nothing after it.
-        assert_eq!(reply.len(), if i == 0 { 0 } else { 4 + 48 }, "{i}");
+        // Neither the used code nor a handshake seen before is answered.
+        assert!(drain(replay).is_empty(), "{i}");
     }
     assert_eq!(a.count(|s| matches!(s, Status::Connected(_))), before);
     assert!(a.connected(), "the real connection stays");
@@ -566,4 +572,43 @@ fn a_phone_does_not_listen() {
     wait("synced", || phone.has("x"));
     assert!(phone.s().port().is_none());
     assert!(Path::new(&phone.dir.path().join("replica.json")).exists());
+}
+
+#[test]
+fn clocks_far_apart_do_not_connect_and_the_computer_says_so() {
+    let (a, mut b) = paired();
+    b.stop();
+    wait("a notices", || !a.connected());
+    b.start(options());
+    wait("again", || a.connected() && b.connected());
+    b.stop();
+    wait("a notices", || !a.connected());
+    let engine = Arc::new(Engine::open(b.dir.path(), "dev ice", "computer").unwrap());
+    engine.set_clock_offset(2 * 3600 * 1000);
+    b.service = Some(Service::start(engine, b.host.clone(), options()).unwrap());
+    wait("told", || {
+        a.count(|s| matches!(s, Status::ClockSkew(_))) > 0
+    });
+    assert!(!a.connected() && !b.connected());
+}
+
+#[test]
+fn switching_history_on_reconnects() {
+    let (a, b) = paired();
+    let connections = |d: &Device| d.count(|s| matches!(s, Status::Connected(_)));
+    let off = Collections {
+        history: false,
+        ..Collections::default()
+    };
+    // The side that listens, then the side that connects.
+    for device in [&a, &b] {
+        let before = connections(device);
+        device.s().set_collections(off).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(connections(device), before, "off keeps the connection");
+        device.s().set_collections(Collections::default()).unwrap();
+        wait("connected anew", || {
+            connections(device) > before && a.connected() && b.connected()
+        });
+    }
 }

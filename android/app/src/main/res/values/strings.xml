@@ -197,6 +197,7 @@
     <string name="sync_enter_code_summary">Paste the text shown with the QR code.</string>
     <string name="sync_code_hint" translatable="false">ferrite-sync:…</string>
     <string name="sync_pair">Pair</string>
+    <string name="sync_browsing_changed">Another device changed your search engine, home page or blocking</string>
     <string name="sync_pairing">Pairing…</string>
     <string name="sync_paired_with">Paired with %1$s</string>
     <string name="sync_devices">Devices</string>

@@ -64,7 +64,8 @@ pub enum Status {
     /// Everything the device had to send has arrived and is applied.
     Synced(String),
     Disconnected(String),
-    /// The pairing code is void after too many failed attempts.
-    PairingVoid,
+    /// A paired device tried to connect and was ignored: its clock and ours
+    /// are more than an hour apart (or someone repeated an old connection).
+    ClockSkew(String),
     Error(String),
 }

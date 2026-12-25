@@ -103,6 +103,9 @@ struct State {
     replica: Replica,
     /// Pages handed to the application and not yet marked as shown.
     delivering: HashSet<String>,
+    /// Raised when everything is asked for again; data from connections made
+    /// before is no longer taken, or it would move the positions forward.
+    generation: u64,
 }
 
 /// What one session's data is tied to: our replica and the peer's.
@@ -113,6 +116,8 @@ pub(crate) struct Incoming<'a> {
     pub records: Vec<Record>,
     pub upto: u64,
     pub more: bool,
+    /// [`Engine::generation`] when the connection's hello was sent.
+    pub generation: u64,
 }
 
 #[derive(Default)]
@@ -161,6 +166,7 @@ impl Engine {
                 store,
                 replica,
                 delivering: HashSet::new(),
+                generation: 0,
             }),
         })
     }
@@ -219,10 +225,35 @@ impl Engine {
         self.lock().store.collections
     }
 
-    pub fn set_collections(&self, collections: Collections) -> Result<()> {
+    /// Returns whether a collection that keeps nothing while off (history,
+    /// tabs) was switched on again: connections must then be made anew, so
+    /// that it is fetched. Use [`crate::Service::set_collections`], which
+    /// does that.
+    pub fn set_collections(&self, collections: Collections) -> Result<bool> {
+        let now = self.now();
         let mut state = self.lock();
+        let old = state.store.collections;
+        let history = collections.history && !old.history;
+        let resumed = history || (collections.tabs && !old.tabs);
+        let me = state.identity.as_ref().map_or("", |i| i.id()).to_string();
+        let mut replica = state.replica.clone();
+        let mut changed = replica.drop_unwanted(&me, collections);
+        if resumed && !replica.peers.is_empty() {
+            replica.refetch(now, history);
+            state.generation += 1;
+            changed = true;
+        }
+        if changed {
+            files::save(&self.dir, REPLICA, &replica)?;
+            state.replica = replica;
+        }
         state.store.collections = collections;
-        files::save(&self.dir, PEERS, &state.store)
+        files::save(&self.dir, PEERS, &state.store)?;
+        Ok(resumed)
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.lock().generation
     }
 
     pub fn peers(&self) -> Vec<PeerInfo> {
@@ -249,6 +280,9 @@ impl Engine {
     pub fn devices_tabs(&self) -> Vec<DeviceTabs> {
         let state = self.lock();
         let me = state.identity.as_ref().map(|i| i.id()).unwrap_or("");
+        if !state.store.collections.tabs {
+            return Vec::new();
+        }
         state
             .replica
             .collection(TABS)
@@ -362,6 +396,7 @@ impl Engine {
         }
         if let Some(i) = &incoming {
             ensure!(i.epoch == state.replica.epoch, "the replica was reset");
+            ensure!(i.generation == state.generation, "the collections changed");
             ensure!(
                 state.store.peers.iter().any(|p| p.id == i.peer),
                 "not paired"
@@ -375,6 +410,7 @@ impl Engine {
         let ctx = Ctx {
             me: &me,
             now: self.now(),
+            want,
         };
         let device = Device {
             name: &self.name,
@@ -408,6 +444,7 @@ impl Engine {
             || next.peers != state.replica.peers
             || next.merged != state.replica.merged
             || next.clock != state.replica.clock
+            || next.history_resumed != state.replica.history_resumed
         {
             files::save(&self.dir, REPLICA, &next)?;
         }
@@ -432,6 +469,7 @@ impl Engine {
             let ctx = Ctx {
                 me: &me,
                 now: self.now(),
+                want,
             };
             for id in &ids {
                 state.delivering.remove(id);
@@ -472,7 +510,11 @@ impl Engine {
             files::save(&self.dir, REPLICA, &state.replica)?;
         }
         let known = have.0 == state.replica.epoch && have.1 <= state.replica.seq;
-        Ok(if known { have.1 } else { 0 })
+        let after = if known { have.1 } else { 0 };
+        if after == 0 && state.replica.forget_source(peer) {
+            files::save(&self.dir, REPLICA, &state.replica)?;
+        }
+        Ok(after)
     }
 
     pub(crate) fn batch(
@@ -485,7 +527,8 @@ impl Engine {
         let state = self.lock();
         ensure!(state.replica.epoch == epoch, "the replica was reset");
         ensure!(state.store.peers.iter().any(|p| p.id == peer), "not paired");
-        Ok(state.replica.batch((peer, peer_epoch), after))
+        let history = state.store.collections.history;
+        Ok(state.replica.batch((peer, peer_epoch), after, history))
     }
 
     pub(crate) fn send_page(&self, to: &str, url: &str, title: &str) -> Result<()> {
@@ -501,6 +544,7 @@ impl Engine {
         let ctx = Ctx {
             me: &me,
             now: self.now(),
+            want: state.store.collections,
         };
         let value = json!({"to": to, "from": me, "url": url,
                            "title": clip(title, MAX_TITLE), "at": ctx.now});

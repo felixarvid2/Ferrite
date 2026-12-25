@@ -55,7 +55,7 @@ impl Host for JsonHost {
             Status::Connected(peer) => json!({"type": "connected", "peer": peer}),
             Status::Synced(peer) => json!({"type": "synced", "peer": peer}),
             Status::Disconnected(peer) => json!({"type": "disconnected", "peer": peer}),
-            Status::PairingVoid => json!({"type": "pairing_void"}),
+            Status::ClockSkew(peer) => json!({"type": "clock_skew", "peer": peer}),
             Status::Error(message) => json!({"type": "error", "message": message}),
         };
         self.0.status(&value.to_string());
@@ -193,10 +193,10 @@ impl Sync {
             }
             "collections" => serde_json::to_value(self.engine.collections())?,
             "set_collections" => {
-                self.engine
-                    .set_collections(serde_json::from_value(args.clone())?)?;
-                if let Some(s) = self.running() {
-                    s.local_changed();
+                let collections = serde_json::from_value(args.clone())?;
+                match self.running() {
+                    Some(s) => s.set_collections(collections)?,
+                    None => drop(self.engine.set_collections(collections)?),
                 }
                 Value::Null
             }

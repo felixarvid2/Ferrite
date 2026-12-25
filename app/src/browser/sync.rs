@@ -16,12 +16,15 @@ use crate::engine;
 use anyhow::{bail, Context, Result};
 use cef::*;
 use ferrite_core::i18n::{tf, tr};
-use ferrite_core::sync_data::{Applied, DbHost, Events, Snapshot};
+use ferrite_core::sync_data::{
+    changes_browsing, shared_settings, Applied, DbHost, Events, Snapshot,
+};
 use ferrite_mcp::edition::MCP_EDITION;
 use ferrite_sync::{
     Collections, DeviceTabs, Engine, Options, PeerInfo, SentPage, Service, Status, Tab,
 };
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -34,6 +37,9 @@ const GATHER_MS: i64 = 500;
 const MAX_URL: usize = 4096;
 /// Entries in a "Send to device" menu.
 pub const MOST_TARGETS: usize = 32;
+/// Pages from other devices taken at a time, and kept waiting in tabs that
+/// have not been shown.
+const MOST_RECEIVED: usize = 50;
 
 /// Closed at quit: nothing is posted to the UI thread after that.
 static POSTING: Mutex<bool> = Mutex::new(true);
@@ -82,6 +88,8 @@ pub struct Devices {
     pairing: bool,
     error: Option<String>,
     change_queued: bool,
+    /// Tabs with received pages that have not been loaded yet.
+    waiting: HashSet<TabId>,
 }
 
 impl Devices {
@@ -318,7 +326,7 @@ fn worker(
                 let _ = done.send(());
                 return;
             }
-            Ok(cmd) => run(&engine, &service, cmd),
+            Ok(cmd) => run(&service, cmd),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -376,7 +384,7 @@ fn picture(text: &str) -> Result<String> {
         .build())
 }
 
-fn run(engine: &Engine, service: &Service, cmd: Cmd) {
+fn run(service: &Service, cmd: Cmd) {
     match cmd {
         Cmd::Changed => service.local_changed(),
         Cmd::Now => service.sync_now(),
@@ -413,10 +421,11 @@ fn run(engine: &Engine, service: &Service, cmd: Cmd) {
                 failed("removing a device", e);
             }
         }
-        Cmd::Collections(collections) => match engine.set_collections(collections) {
-            Ok(()) => service.local_changed(),
-            Err(e) => failed("saving the choice", e),
-        },
+        Cmd::Collections(collections) => {
+            if let Err(e) = service.set_collections(collections) {
+                failed("saving the choice", e);
+            }
+        }
         Cmd::Send { to, url, title } => {
             if let Err(e) = service.send_page(&to, &url, &title) {
                 failed("sending a page", e);
@@ -428,12 +437,15 @@ fn run(engine: &Engine, service: &Service, cmd: Cmd) {
                 s.sync.error = None;
                 changed(s);
             }),
-            Status::PairingVoid => post(|s| {
-                s.sync.code = None;
-                s.sync.error = Some(
-                    tr("The code was tried too many times and no longer works. Show a new one.")
-                        .into(),
-                );
+            Status::ClockSkew(id) => post(move |s| {
+                let text = match s.sync.name_of(&id) {
+                    Some(name) => tf(
+                        "{name} could not connect: its clock and this computer's differ by more than an hour",
+                        &[("name", &name)],
+                    ),
+                    None => tr("Sync had a problem. See the log.").into(),
+                };
+                s.sync.error = Some(text);
             }),
             Status::Synced(_) => post(|s| {
                 if s.sync.code.is_none() {
@@ -466,6 +478,7 @@ pub fn shutdown() {
 /// Another device's changes are in the database (or waiting in the snapshot).
 fn applied(s: &mut State, what: Applied) {
     if what.settings {
+        let before = shared_settings(&s.settings);
         let incoming = s.sync.snapshot().incoming();
         for (key, value) in incoming {
             // One at a time: a value this version cannot store leaves the
@@ -473,6 +486,13 @@ fn applied(s: &mut State, what: Applied) {
             let patch = serde_json::Map::from_iter([(key.clone(), value)]);
             if let Err(e) = api::apply_settings(s, &Value::Object(patch)) {
                 tracing::warn!("sync: setting {key} not taken over: {e:#}");
+            }
+        }
+        // Once for all of them.
+        if changes_browsing(&before, &shared_settings(&s.settings)) {
+            if let Some(win) = normal_window(s) {
+                let text = tr("Another device changed your search engine, home page or blocking");
+                toast(s, win, text);
             }
         }
     }
@@ -517,13 +537,29 @@ fn toast(s: &State, win: WinId, text: &str) {
     s.ui_call(win, "toast", &json!(text));
 }
 
-/// Pages sent here: each in a background tab.
+/// The newest `room` web pages, oldest first.
+fn newest(mut pages: Vec<SentPage>, room: usize) -> Vec<SentPage> {
+    pages.retain(|p| is_web(&p.url));
+    pages.sort_by_key(|p| p.at);
+    let extra = pages.len().saturating_sub(room);
+    if extra > 0 {
+        tracing::warn!("sync: {extra} received pages too many were dropped");
+        pages.drain(..extra);
+    }
+    pages
+}
+
+/// Pages sent here: each in a background tab that loads when it is first shown.
 fn received(s: &mut State, pages: Vec<SentPage>) {
     // No window at all: the browser is on its way out.
     if s.windows.is_empty() {
         return;
     }
-    let pages: Vec<SentPage> = pages.into_iter().filter(|p| is_web(&p.url)).collect();
+    let tabs = &s.tabs;
+    s.sync
+        .waiting
+        .retain(|id| tabs.get(id).is_some_and(|t| t.view.is_none()));
+    let pages = newest(pages, MOST_RECEIVED.saturating_sub(s.sync.waiting.len()));
     let Some(from) = pages.last().map(|p| p.from.clone()) else {
         return;
     };
@@ -536,17 +572,32 @@ fn received(s: &mut State, pages: Vec<SentPage>) {
             for page in pages {
                 let opts = tabs::NewTab {
                     background: true,
+                    lazy: true,
+                    title: page.title,
                     ..Default::default()
                 };
-                tabs::new_tab(s, win, &page.url, opts);
+                let tab = tabs::new_tab(s, win, &page.url, opts);
+                s.sync.waiting.extend(tab);
             }
             toast(s, win, &text);
         }
         None => {
-            let urls = pages.into_iter().map(|p| p.url).collect();
-            let Some(win) = window::open_window(s, window::WindowInit::normal(urls)) else {
+            // A new tab page in front, the received ones waiting behind it.
+            let mut init = window::WindowInit::normal(Vec::new());
+            init.tabs.extend(pages.into_iter().map(|p| window::TabInit {
+                url: p.url,
+                title: p.title,
+                pinned: false,
+                group: None,
+            }));
+            let Some(win) = window::open_window(s, init) else {
                 return;
             };
+            if let Some(w) = s.windows.get(&win) {
+                let lazy = w.all_tabs().into_iter();
+                let lazy = lazy.filter(|id| s.tabs.get(id).is_some_and(|t| t.view.is_none()));
+                s.sync.waiting.extend(lazy.collect::<Vec<_>>());
+            }
             // Its toolbar is not loaded yet.
             engine::post_local_delayed(1500, move || {
                 with_state(|s| toast(s, win, &text));
@@ -723,4 +774,28 @@ pub fn handle(s: &mut State, win: WinId, command: &str, args: &Value) -> Result<
         }
         other => bail!("unknown command '{other}'"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_newest_received_pages_are_taken() {
+        let page = |at: i64, url: &str| SentPage {
+            from: "d".into(),
+            url: url.into(),
+            title: String::new(),
+            at,
+        };
+        let mut pages: Vec<SentPage> = (0..60)
+            .rev()
+            .map(|i| page(i, &format!("https://{i}.example/")))
+            .collect();
+        pages.push(page(99, "file:///etc/passwd"));
+        let taken = newest(pages.clone(), MOST_RECEIVED);
+        assert_eq!(taken.len(), 50);
+        assert_eq!((taken[0].at, taken[49].at), (10, 59));
+        assert!(newest(pages, 0).is_empty());
+    }
 }

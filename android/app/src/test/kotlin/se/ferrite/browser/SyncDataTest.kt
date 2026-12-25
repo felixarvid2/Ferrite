@@ -25,6 +25,18 @@ class SyncDataTest {
         assertEquals("""["a.com","b.com"]""", o.getJSONArray("adblock_exceptions").toString())
     }
 
+    @Test fun searchHomepageAndBlockingChangesAreTold() {
+        assertEquals(false, settings.browsingDiffers(settings.copy(blankHomepage = "")))
+        for (changed in listOf(
+            settings.copy(searchEngine = "bing"),
+            settings.copy(homepage = "https://h.example/"),
+            settings.copy(adblock = false),
+            settings.copy(exceptions = setOf("a.com")),
+        )) {
+            assertEquals(true, settings.browsingDiffers(changed))
+        }
+    }
+
     /** What another device sends must be reported back exactly, or it would be sent out again. */
     @Test fun appliedValuesAreReportedAsReceived() {
         for (homepage in listOf("", "ferrite://newtab/", "https://home.example/")) {

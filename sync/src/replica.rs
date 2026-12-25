@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::data::SentPage;
+use crate::data::{Collections, SentPage};
 use crate::record::*;
 
 /// Upper bounds, so that no peer can fill the disk or the memory.
 const MAX_RECORDS: usize = 200_000;
 const MAX_UNKNOWN: usize = 10_000;
-const MAX_BYTES: usize = 128 * 1024 * 1024;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// One `changes` message.
 pub(crate) const BATCH_RECORDS: usize = 500;
 pub(crate) const BATCH_BYTES: usize = 1024 * 1024;
@@ -60,6 +60,9 @@ pub(crate) struct Replica {
     #[serde(with = "entries")]
     pub entries: BTreeMap<Key, Entry>,
     pub peers: BTreeMap<String, PeerState>,
+    /// History was switched on again and the database not looked at since.
+    #[serde(default)]
+    pub history_resumed: bool,
 }
 
 mod entries {
@@ -82,6 +85,7 @@ mod entries {
 pub(crate) struct Ctx<'a> {
     pub me: &'a str,
     pub now: u64,
+    pub want: Collections,
 }
 
 impl Replica {
@@ -95,6 +99,7 @@ impl Replica {
             merged: false,
             entries: BTreeMap::new(),
             peers: BTreeMap::new(),
+            history_resumed: false,
         }
     }
 
@@ -132,10 +137,28 @@ impl Replica {
     /// that keys written by a newer version survive. `stamp` is used for items
     /// found before the first merge; otherwise the clock gives the time.
     pub fn write(&mut self, ctx: Ctx, c: &str, id: &str, value: Value, stamp: Option<u64>) {
+        self.write_above(ctx, c, id, value, stamp, 0);
+    }
+
+    /// [`Replica::write`] with a stamp of at least `floor`, unless one is given.
+    fn write_above(
+        &mut self,
+        ctx: Ctx,
+        c: &str,
+        id: &str,
+        value: Value,
+        stamp: Option<u64>,
+        floor: u64,
+    ) {
         let old = self.get(c, id);
-        let (here, extra, mut v) = match old {
-            Some(e) => (e.here, e.r.extra.clone(), e.r.v.clone()),
-            None => (false, Map::new(), Value::Null),
+        let (here, extra, mut v, above) = match old {
+            Some(e) => (
+                e.here,
+                e.r.extra.clone(),
+                e.r.v.clone(),
+                floor.max(e.r.t.saturating_add(1)),
+            ),
+            None => (false, Map::new(), Value::Null, floor),
         };
         match (&mut v, value) {
             (Value::Object(old), Value::Object(new)) => old.extend(new),
@@ -143,7 +166,9 @@ impl Replica {
         }
         let t = match stamp {
             Some(t) => t,
-            None => tick(&mut self.clock, ctx.now),
+            // Newer than what it replaces, even if that came from a device
+            // whose clock is ahead of the one kept here.
+            None => tick(&mut self.clock, ctx.now).max(above),
         };
         let r = Record {
             c: c.into(),
@@ -171,7 +196,12 @@ impl Replica {
                 tracing::warn!("sync: refused a record in {:?}", clip(&r.c, 32));
                 continue;
             }
+            // Switched off: not received. Deletions are still noted.
+            if !r.deleted() && !wanted(&ctx, &r.c, &r.id) {
+                continue;
+            }
             let old = self.entries.get(&r.key());
+            let old_weight = old.map_or(0, |e| weight(&e.r));
             match old {
                 Some(e) if compare(&r, &e.r) != Ordering::Greater => continue,
                 Some(e)
@@ -184,31 +214,78 @@ impl Replica {
                     // The first exchange merges, it never deletes: keep ours
                     // and make it newer than their deletion.
                     let v = e.r.v.clone();
-                    self.clock = self.clock.max(r.t);
-                    self.write(ctx, &r.c, &r.id, v, None);
+                    self.clock = self.clock.max(follow(r.t, ctx.now));
+                    self.write_above(ctx, &r.c, &r.id, v, None, r.t.saturating_add(1));
                     continue;
                 }
-                Some(_) => {}
-                None => {
-                    if expired(&r, ctx.now) {
-                        continue;
-                    }
-                    let extra = !known(&r.c);
-                    if self.entries.len() >= MAX_RECORDS
-                        || bytes >= MAX_BYTES
-                        || (extra && unknown >= MAX_UNKNOWN)
-                    {
-                        tracing::warn!("sync: replica is full, record dropped");
-                        continue;
-                    }
-                    unknown += usize::from(extra);
-                }
+                _ => {}
             }
-            bytes += weight(&r);
+            let new_weight = weight(&r);
+            // Shrinking is always possible, or nothing could be deleted.
+            let full = new_weight > old_weight && bytes - old_weight + new_weight > MAX_BYTES;
+            let extra = old.is_none() && !known(&r.c);
+            if old.is_none() && expired(&r, ctx.now) {
+                continue;
+            }
+            if full
+                || (old.is_none()
+                    && (self.entries.len() >= MAX_RECORDS || (extra && unknown >= MAX_UNKNOWN)))
+            {
+                tracing::warn!("sync: replica is full, record dropped");
+                continue;
+            }
+            unknown += usize::from(extra);
+            bytes = bytes - old_weight + new_weight;
             let here = old.is_some_and(|e| e.here);
-            self.clock = self.clock.max(r.t);
+            self.clock = self.clock.max(follow(r.t, ctx.now));
             self.put(ctx.now, r, here, Some((src.0.into(), src.1.into())));
         }
+    }
+
+    /// Remove what a switched-off collection must not keep. Deletions stay.
+    /// `me` is this device, whose own tab record is handled by the scan.
+    pub fn drop_unwanted(&mut self, me: &str, want: Collections) -> bool {
+        let ctx = Ctx { me, now: 0, want };
+        let before = self.entries.len();
+        self.entries
+            .retain(|k, e| e.r.deleted() || wanted(&ctx, &k.0, &k.1));
+        self.entries.len() != before
+    }
+
+    /// A collection was switched on again: ask every peer for everything, and
+    /// send the history deletions it missed meanwhile.
+    pub fn refetch(&mut self, now: u64, history: bool) {
+        for peer in self.peers.values_mut() {
+            peer.seq = 0;
+        }
+        if !history {
+            return;
+        }
+        self.history_resumed = true;
+        let tombstones: Vec<Key> = self
+            .collection(HISTORY)
+            .filter(|(_, e)| e.r.deleted())
+            .map(|(id, _)| (HISTORY.to_string(), id.clone()))
+            .collect();
+        for key in tombstones {
+            if let Some(e) = self.entries.get(&key) {
+                let (r, here, src) = (e.r.clone(), e.here, e.src.clone());
+                self.put(now, r, here, src);
+            }
+        }
+    }
+
+    /// `peer` asks for everything: also send what came from it, which it may
+    /// have thrown away.
+    pub fn forget_source(&mut self, peer: &str) -> bool {
+        let mut any = false;
+        for e in self.entries.values_mut() {
+            if e.src.as_ref().is_some_and(|s| s.0 == peer) {
+                e.src = None;
+                any = true;
+            }
+        }
+        any
     }
 
     /// Forget old deletions, pages nobody fetched and history past its age or
@@ -230,12 +307,13 @@ impl Replica {
     }
 
     /// What `peer` has not had yet, oldest first: `(records, up to which
-    /// number, whether more follows)`.
-    pub fn batch(&self, peer: (&str, &str), after: u64) -> (Vec<Record>, u64, bool) {
+    /// number, whether more follows)`. History is left out unless `history`.
+    pub fn batch(&self, peer: (&str, &str), after: u64, history: bool) -> (Vec<Record>, u64, bool) {
         let mut pending: Vec<&Entry> = self
             .entries
             .values()
             .filter(|e| e.seq > after)
+            .filter(|e| history || e.r.c != HISTORY)
             .filter(|e| {
                 e.src
                     .as_ref()
@@ -291,6 +369,16 @@ fn expired(r: &Record, now: u64) -> bool {
     }
 }
 
+/// May a live record be kept here? History and the tabs of others are not when
+/// switched off; bookmarks and settings are relayed.
+fn wanted(ctx: &Ctx, c: &str, id: &str) -> bool {
+    match c {
+        HISTORY => ctx.want.history,
+        TABS => ctx.want.tabs || id == ctx.me,
+        _ => true,
+    }
+}
+
 /// Roughly the bytes a record takes in a message.
 fn weight(r: &Record) -> usize {
     fn value(v: &Value) -> usize {
@@ -305,4 +393,63 @@ fn weight(r: &Record) -> usize {
         o.iter().map(|(k, v)| k.len() + 4 + value(v)).sum::<usize>() + 2
     }
     r.c.len() + r.id.len() + r.d.len() + 50 + value(&r.v) + map(&r.extra)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn record(i: usize, size: usize, t: u64) -> Record {
+        Record {
+            c: "new_thing".into(),
+            id: format!("r{i}"),
+            v: if size == 0 {
+                Value::Null
+            } else {
+                json!("x".repeat(size))
+            },
+            t: hlc(t),
+            d: "peer".into(),
+            extra: Map::new(),
+        }
+    }
+
+    #[test]
+    fn the_size_limit_counts_replaced_records() {
+        let ctx = Ctx {
+            me: "me",
+            now: 1_800_000_000_000,
+            want: Collections::default(),
+        };
+        let mut replica = Replica::new("e".into());
+        let merge = |replica: &mut Replica, r| replica.merge(ctx, vec![r], ("p", "e"), false);
+        let bytes = |replica: &Replica| {
+            let sizes = replica.entries.values().map(|e| weight(&e.r));
+            sizes.sum::<usize>()
+        };
+        // Small ones first, then fill up with large ones.
+        for i in 0..5 {
+            merge(&mut replica, record(i, 10, 1));
+        }
+        for i in 5..600 {
+            merge(&mut replica, record(i, 60_000, 1));
+        }
+        assert!(bytes(&replica) <= MAX_BYTES && bytes(&replica) > MAX_BYTES - 61_000);
+        let count = replica.entries.len();
+        assert!(count < 600);
+        // Growing by replacing is refused too.
+        for i in 0..5 {
+            merge(&mut replica, record(i, 60_000, 2));
+        }
+        assert!(bytes(&replica) <= MAX_BYTES);
+        assert_eq!(replica.get("new_thing", "r4").unwrap().r.t, hlc(1));
+        // Shrinking is not, and makes room.
+        merge(&mut replica, record(5, 0, ctx.now));
+        assert!(replica.get("new_thing", "r5").unwrap().r.deleted());
+        merge(&mut replica, record(4, 30_000, 2));
+        assert_eq!(replica.get("new_thing", "r4").unwrap().r.t, hlc(2));
+        assert_eq!(replica.entries.len(), count);
+        assert!(bytes(&replica) <= MAX_BYTES);
+    }
 }

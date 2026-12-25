@@ -45,6 +45,10 @@ data class SharedSettings(
         .put("adblock_enabled", adblock)
         .put("adblock_exceptions", JSONArray(exceptions.sorted()))
 
+    /** Do [other]'s search engine, home page or ad blocking differ? The user is told when another device did that. */
+    fun browsingDiffers(other: SharedSettings): Boolean = searchEngine != other.searchEngine ||
+        homepage != other.homepage || adblock != other.adblock || exceptions != other.exceptions
+
     /** This with the [changes] applied; unknown keys are ignored. */
     fun with(changes: JSONObject): SharedSettings {
         var s = this
