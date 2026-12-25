@@ -62,6 +62,7 @@ class AboutActivity : AppCompatActivity() {
             setOnClickListener { showAsset("LICENSE-uBlock-Origin.txt", "uBlock Origin (GPL-3.0)") }
         }, LinearLayout.LayoutParams(-2, -2))
         col.addView(text("Web pages are rendered by Android System WebView, which is built from Chromium (BSD-3-Clause and other licences, https://chromium.googlesource.com/chromium/src/+/main/LICENSE). AndroidX, Material Components and the Rust crates used are under the Apache-2.0 or MIT licences."))
+        col.addView(text(getString(R.string.sync_licences)))
         col.addView(text("Ferrite for Android has no extensions and no password manager integration."))
     }
 

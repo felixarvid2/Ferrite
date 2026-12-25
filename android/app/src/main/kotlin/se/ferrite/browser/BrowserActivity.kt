@@ -61,6 +61,9 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import se.ferrite.browser.adblock.AdBlocker
+import se.ferrite.browser.sync.ReceivedPage
+import se.ferrite.browser.sync.RemoteTab
+import se.ferrite.browser.sync.SyncManager
 
 class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     companion object {
@@ -179,8 +182,14 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
         restoreSession()
         handleIntent(intent, startup = true)
+        SyncManager.browser = this
         app.checkForUpdate()
         app.refreshLists()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SyncManager.deliver()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -208,6 +217,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
     override fun onDestroy() {
         AdBlocker.onChange = null
+        if (SyncManager.browser === this) SyncManager.browser = null
         if (MediaService.controls === this) MediaService.controls = null
         // Another instance may already have taken over (a new one is created before this one is gone).
         if (app.onBackground === backgroundHook) app.onBackground = null
@@ -249,6 +259,52 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     fun saveSession() {
         if (tabs.isEmpty()) return
         Session.save(settings, tabs, tabs.indexOf(current).coerceAtLeast(0))
+        publishTabs()
+    }
+
+    private fun publishTabs() {
+        SyncManager.tabsChanged(tabs.filter { it.hasPage }.map { RemoteTab(it.url, it.title) })
+    }
+
+    // --- sync ---
+
+    /** A page another device sent: a background tab, loaded when it is first shown (like a restored one). */
+    fun openReceived(page: ReceivedPage, from: String?) {
+        if (!Urls.isWeb(page.url)) return
+        val tab = Tab(nextTabId++, page.url, page.title)
+        tab.hasPage = true
+        tab.topUrl = page.url
+        tabs.add(tab)
+        updateUi()
+        saveSession()
+        toast(getString(R.string.sync_page_from, from ?: getString(R.string.sync_unknown_device)))
+    }
+
+    /** Sync changed shared settings: blocking takes them into account at once. */
+    fun syncedSettings() {
+        current?.let { if (it.webView != null) DocumentStart.prepare(it, it.topUrl, settings) }
+        updateUi()
+    }
+
+    private fun sendToDevice(tab: Tab) {
+        val devices = SyncManager.targets
+        if (devices.isEmpty()) return
+        val url = tab.url
+        val title = tab.title
+        AlertDialog.Builder(this).setTitle(R.string.sync_send_to_device)
+            .setItems(devices.map { it.second }.toTypedArray()) { _, i ->
+                val (id, name) = devices[i]
+                SyncManager.sendPage(id, url, title) { result ->
+                    val error = result.exceptionOrNull()
+                    toast(
+                        when {
+                            error != null -> getString(R.string.sync_send_failed, error.message.orEmpty())
+                            SyncManager.devices.any { it.id == id && it.connected } -> getString(R.string.sync_sent_to, name)
+                            else -> getString(R.string.sync_will_send, name)
+                        },
+                    )
+                }
+            }.show()
     }
 
     // --- tabs ---
@@ -521,6 +577,10 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         m.add(0, 4, 4, if (tab != null && db.isBookmarked(tab.url)) "Remove bookmark" else "Add bookmark").isEnabled = web
         m.add(0, 5, 5, "Bookmarks")
         m.add(0, 6, 6, "History")
+        if (SyncManager.paired) {
+            m.add(0, 10, 1, R.string.sync_send_to_device).isEnabled = web
+            m.add(0, 11, 6, R.string.sync_remote_tabs)
+        }
         m.add(0, 7, 7, "Downloads")
         m.add(0, 8, 8, "Settings")
         pm.setOnMenuItemClickListener { item ->
@@ -538,6 +598,8 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
                 7 -> startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                 8 -> startActivity(Intent(this, SettingsActivity::class.java))
                 9 -> enterPip()
+                10 -> tab?.let { sendToDevice(it) }
+                11 -> libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.REMOTE))
             }
             true
         }
@@ -619,6 +681,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     fun tabChanged(tab: Tab) {
         if (tab === current && MediaService.running) updateMediaNotification(tab)
         if (tab === current) updateUi()
+        publishTabs()
     }
 
     fun blockedChanged(tab: Tab) {
