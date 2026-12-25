@@ -247,9 +247,12 @@ fn pairs_syncs_and_receives_a_page() {
         let peers = call(&s.phone, "peers", Value::Null);
         peers[0]["connected"] == true && peers[0]["last_sync"].as_i64().unwrap() > 0
     });
-    let types: Vec<Value> = s.data.lock().unwrap().statuses.clone();
+    // "synced" is told after the time of the sync is saved.
     for t in ["paired", "connected", "synced"] {
-        assert!(types.iter().any(|s| s["type"] == t), "{t}: {types:?}");
+        wait(t, || {
+            let data = s.data.lock().unwrap();
+            data.statuses.iter().any(|s| s["type"] == t)
+        });
     }
 
     // A page sent here.
