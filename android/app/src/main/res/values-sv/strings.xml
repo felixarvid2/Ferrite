@@ -9,7 +9,7 @@
     <string name="address_hint">Sök eller skriv en adress</string>
     <string name="back">Bakåt</string>
     <string name="forward">Framåt</string>
-    <string name="reload">Läs in igen</string>
+    <string name="reload">Ladda om</string>
     <string name="new_tab">Ny flik</string>
     <string name="tabs">Flikar</string>
     <string name="menu">Meny</string>
@@ -67,7 +67,7 @@
     <string name="permission_camera_message">%1$s vill använda din kamera. Ditt val sparas för den här sajten.</string>
     <string name="permission_microphone_title">Tillåta mikrofonen?</string>
     <string name="permission_microphone_message">%1$s vill använda din mikrofon. Ditt val sparas för den här sajten.</string>
-    <string name="permission_location_title">Tillåta platsen?</string>
+    <string name="permission_location_title">Tillåta plats?</string>
     <string name="permission_location_message">%1$s vill använda din plats. Ditt val sparas för den här sajten.</string>
     <string name="permission_allow">Tillåt</string>
     <string name="permission_block">Blockera</string>
