@@ -453,6 +453,13 @@ phone.
   and the JSON API (abuse test 14 in `.claude/skills/ferrite-security/SKILL.md`).
 - Not tested: Wayland, keyboard shortcuts of extensions.
 
+### Sync (desktop)
+
+- Two instances on one machine, over loopback: pairing with the text code (the QR in a screenshot decodes to the same
+  text), bookmarks, history, tabs, settings, sending a page, both tab and page menus, private and own-login tabs
+  left out, collections off and on, restart, forget, quit under 0.5 s with a connected peer. Design: `docs/SYNC.md`.
+- Not verified: two machines on a real network, discovery, scanning the QR with a phone.
+
 ## Not verified
 
 - YouTube video: www.youtube.com redirected to Google's "unusual traffic" page

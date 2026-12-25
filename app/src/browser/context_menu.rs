@@ -2,7 +2,7 @@
 //! menu (back/forward/reload/print/view source, editing commands), so the
 //! everyday entries are added here.
 
-use super::{agent, extension_hub, later, tabs, window, with_state};
+use super::{agent, extension_hub, later, sync, tabs, window, with_state};
 use crate::engine::read_string_list;
 use crate::engine::{cef_str, from_userfree};
 use cef::*;
@@ -30,7 +30,13 @@ const SUGGESTION: i32 = FIRST + 20;
 const SUGGESTIONS: usize = 5;
 const NO_SUGGESTIONS: i32 = SUGGESTION + SUGGESTIONS as i32;
 
+const SEND_MENU: i32 = FIRST + 39;
+/// The devices of "Send to device": this and the following ids.
+const SEND_TO: i32 = FIRST + 40;
+
 thread_local! {
+    /// The devices in the open menu.
+    static DEVICES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// What the extensions' entries in the open menu stand for.
     static CHOICES: RefCell<Vec<(String, serde_json::Value)>> = const { RefCell::new(Vec::new()) };
     // The X11/Wayland clipboard is owned by the process that set it; keep
@@ -179,6 +185,26 @@ fn click_of(params: &ContextMenuParams) -> Click {
     }
 }
 
+/// "Send to device", for a web page when there is a device to send it to.
+fn add_devices(model: &mut MenuModel, browser_id: i32) {
+    let targets = with_state(|s| {
+        let tab = s.tabs.get(&s.tab_of_browser(browser_id)?)?;
+        Some(sync::targets(s, tab.win, &tab.url))
+    })
+    .flatten()
+    .unwrap_or_default();
+    DEVICES.with(|d| d.replace(targets.iter().map(|(id, _)| id.clone()).collect()));
+    if targets.is_empty() {
+        return;
+    }
+    model.add_separator();
+    if let Some(sub) = model.add_sub_menu(SEND_MENU, Some(&cef_str("Send to device"))) {
+        for (id, (_, name)) in (SEND_TO..).zip(&targets) {
+            sub.add_item(id, Some(&cef_str(&name.replace('&', "&&"))));
+        }
+    }
+}
+
 /// Add the entries of extensions: one stands alone, several in a menu below.
 fn add_extensions(model: &mut MenuModel, browser_id: i32, params: &ContextMenuParams) {
     let click = click_of(params);
@@ -253,6 +279,7 @@ wrap_context_menu_handler! {
             if index > 0 && model.count() > index {
                 model.insert_separator_at(index);
             }
+            add_devices(model, browser_id);
             add_extensions(model, browser_id, params);
             // Removed entries can leave CEF's own separators behind.
             tidy_separators(model);
@@ -337,6 +364,15 @@ wrap_context_menu_handler! {
                         let point = Point { x, y };
                         host.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&point));
                     }
+                }
+                id if (SEND_TO..SEND_TO + sync::MOST_TARGETS as i32).contains(&id) => {
+                    let index = usize::try_from(id - SEND_TO).ok();
+                    let Some(to) = DEVICES.with(|d| d.borrow().get(index?).cloned()) else { return 0 };
+                    later(move |s| {
+                        if let Some(tab) = s.tab_of_browser(browser_id) {
+                            sync::send_tab(s, tab, &to);
+                        }
+                    });
                 }
                 id if id >= FIRST_OF_EXTENSIONS => {
                     let index = usize::try_from(id - FIRST_OF_EXTENSIONS).ok();

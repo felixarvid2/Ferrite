@@ -61,6 +61,31 @@
     <div id="pass-never"></div>
     <div class="row"><div class="grow"><div id="pass-status">&nbsp;</div><div class="desc">Install pass-cli and run <code>pass-cli login</code> once (needs a Proton Pass plan with CLI access).</div></div><button class="btn sm" id="pass-refresh">Refresh</button></div>
   </div>
+  <div id="sync-section" hidden>
+  <h2>Sync</h2>
+  <p class="section-desc">Keeps bookmarks, history, open tabs and some settings the same on your devices, over your home network only, with no account and encrypted between them. Off until a device is paired. Deleting history here deletes it on the paired devices too.</p>
+  <div class="card">
+    <div id="sync-devices"></div>
+    <div class="row"><div class="grow"><div>Add a device</div><div class="desc">Shows a code for your phone or another computer.</div></div><button class="btn primary sm" id="sync-add">Add a device</button></div>
+    <div class="row"><div class="grow"><div>Use a code from another computer</div><div class="desc">Paste the code that the other computer shows.</div></div><input id="sync-code-in" style="width:240px" placeholder="ferrite-sync:1?…" aria-label="Pairing code" spellcheck="false" autocomplete="off"><button class="btn sm" id="sync-pair">Pair</button></div>
+    <div class="row" id="sync-message" role="status" hidden></div>
+  </div>
+  <div class="card" id="sync-options" hidden>
+    <div class="row"><div class="grow"><div>Bookmarks</div></div><input type="checkbox" class="switch" data-sync="bookmarks" aria-label="Sync bookmarks"></div>
+    <div class="row"><div class="grow"><div>History</div></div><input type="checkbox" class="switch" data-sync="history" aria-label="Sync history"></div>
+    <div class="row"><div class="grow"><div>Open tabs</div></div><input type="checkbox" class="switch" data-sync="tabs" aria-label="Sync open tabs"></div>
+    <div class="row"><div class="grow"><div>Settings</div><div class="desc">Theme, colour, search engine, home page and blocking.</div></div><input type="checkbox" class="switch" data-sync="settings" aria-label="Sync settings"></div>
+    <div class="row"><div class="grow"><div>Sync now</div><div class="desc">Changes are sent by themselves; use this to try again at once.</div></div><button class="btn sm" id="sync-now">Sync now</button></div>
+  </div>
+  <dialog id="sync-dialog" class="sync-dialog" aria-labelledby="sync-dialog-title">
+    <h3 id="sync-dialog-title">Add a device</h3>
+    <p class="desc">Scan this with Ferrite on your phone, or copy the text and paste it in Ferrite on another computer.</p>
+    <div class="qr"><img id="sync-qr" alt="Pairing code as a QR code" width="264" height="264" hidden></div>
+    <div class="code"><input id="sync-code" readonly aria-label="Pairing code as text" spellcheck="false"><button class="btn sm" id="sync-copy">Copy</button></div>
+    <p class="desc" id="sync-left" role="timer">Preparing…</p>
+    <button class="btn" id="sync-cancel">Cancel</button>
+  </dialog>
+  </div>
   <div id="agent-section" hidden>
   <h2>AI agent</h2>
   <p class="section-desc">The panel that asks your system&rsquo;s AI agent (Ctrl+Shift+A). It controls the browser only in conversations where you turn that on in the panel, and can never use Ferrite&rsquo;s own pages or settings, downloads or Proton Pass.</p>

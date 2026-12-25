@@ -233,6 +233,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
     let tab_arg =
         |args: &Value| -> Option<u32> { args.get("tab").and_then(Value::as_u64).map(|t| t as u32) };
 
+    if command.starts_with("sync_") {
+        return super::sync::handle(s, win, command, &args);
+    }
+
     Ok(match command {
         // ---- UI strip -------------------------------------------------
         "ready" => {
@@ -565,10 +569,12 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         }
         "history_delete" => {
             s.db_for(win).delete_visit(arg_i64(&args, "id")?)?;
+            super::sync::changed(s);
             Value::Null
         }
         "history_delete_url" => {
             s.db_for(win).delete_url(arg_str(&args, "url")?)?;
+            super::sync::changed(s);
             Value::Null
         }
         "history_clear" => {
@@ -589,6 +595,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             } else {
                 s.db_for(win).delete_history_range(from, now + 1)?;
             }
+            super::sync::changed(s);
             Value::Null
         }
 
@@ -670,65 +677,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 .collect::<Vec<_>>(),
         }),
         "settings_set" => {
-            let before_look = (s.settings.theme, s.settings.color_theme);
-            let before_exceptions = s.settings.adblock_exceptions.clone();
-            let before_spelling = (
-                s.settings.spellcheck,
-                s.settings.spellcheck_languages.clone(),
-            );
-            let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
-            s.settings
-                .apply_patch(args.get("patch").unwrap_or(&Value::Null))?;
-            s.save_settings();
-            super::handlers::SEND_DNT.store(
-                s.settings.send_do_not_track,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            let was_blocking = super::handlers::ADBLOCK.swap(
-                s.settings.adblock_enabled,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-            if s.settings.adblock_enabled && !was_blocking {
-                super::handlers::start_blocker(s.paths.filter_lists.clone());
-            }
-            if !s.settings.adblock_enabled && was_blocking {
-                let browsers: std::collections::HashMap<i32, Browser> = s
-                    .tabs
-                    .values()
-                    .filter_map(|t| t.browser.clone())
-                    .map(|b| (b.identifier(), b))
-                    .collect();
-                super::inject::clear_all(|id| browsers.get(&id).cloned());
-            }
-            if s.settings.adblock_exceptions != before_exceptions {
-                super::handlers::apply_exceptions(s);
-            }
-            if (s.settings.theme, s.settings.color_theme) != before_look {
-                super::theme::apply_to_context(s, None);
-                let contexts: Vec<_> = s
-                    .private_context
-                    .iter()
-                    .chain(s.ai_contexts.values())
-                    .chain(s.ws_contexts.values())
-                    .cloned()
-                    .collect();
-                for ctx in contexts {
-                    super::theme::apply_to_context(s, Some(&ctx));
-                }
-            }
-            if before_spelling
-                != (
-                    s.settings.spellcheck,
-                    s.settings.spellcheck_languages.clone(),
-                )
-            {
-                spellcheck::apply_all(s);
-            }
-            zoom::apply_default(s);
-            reader::restyle(s);
-            passwords::settings_changed(s, was_pass, &old_cli);
-            super::mcp::apply_settings(s);
-            s.mark_all_dirty();
+            apply_settings(s, args.get("patch").unwrap_or(&Value::Null))?;
             serde_json::to_value(&s.settings)?
         }
         // ---- import from other browsers ---------------------------------
@@ -774,6 +723,70 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         }),
         other => bail!("unknown command '{other}'"),
     })
+}
+
+/// Change settings and make the change take effect (the settings page, and
+/// what another device changed).
+pub fn apply_settings(s: &mut State, patch: &Value) -> Result<()> {
+    let before_look = (s.settings.theme, s.settings.color_theme);
+    let before_exceptions = s.settings.adblock_exceptions.clone();
+    let before_spelling = (
+        s.settings.spellcheck,
+        s.settings.spellcheck_languages.clone(),
+    );
+    let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
+    s.settings.apply_patch(patch)?;
+    s.save_settings();
+    super::handlers::SEND_DNT.store(
+        s.settings.send_do_not_track,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    let was_blocking = super::handlers::ADBLOCK.swap(
+        s.settings.adblock_enabled,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    if s.settings.adblock_enabled && !was_blocking {
+        super::handlers::start_blocker(s.paths.filter_lists.clone());
+    }
+    if !s.settings.adblock_enabled && was_blocking {
+        let browsers: std::collections::HashMap<i32, Browser> = s
+            .tabs
+            .values()
+            .filter_map(|t| t.browser.clone())
+            .map(|b| (b.identifier(), b))
+            .collect();
+        super::inject::clear_all(|id| browsers.get(&id).cloned());
+    }
+    if s.settings.adblock_exceptions != before_exceptions {
+        super::handlers::apply_exceptions(s);
+    }
+    if (s.settings.theme, s.settings.color_theme) != before_look {
+        super::theme::apply_to_context(s, None);
+        let contexts: Vec<_> = s
+            .private_context
+            .iter()
+            .chain(s.ai_contexts.values())
+            .chain(s.ws_contexts.values())
+            .cloned()
+            .collect();
+        for ctx in contexts {
+            super::theme::apply_to_context(s, Some(&ctx));
+        }
+    }
+    if before_spelling
+        != (
+            s.settings.spellcheck,
+            s.settings.spellcheck_languages.clone(),
+        )
+    {
+        spellcheck::apply_all(s);
+    }
+    zoom::apply_default(s);
+    reader::restyle(s);
+    passwords::settings_changed(s, was_pass, &old_cli);
+    super::mcp::apply_settings(s);
+    s.mark_all_dirty();
+    Ok(())
 }
 
 fn suggestions(s: &State, win: WinId, text: &str) -> Value {
@@ -856,6 +869,7 @@ fn clear_browsing_data(s: &mut State, win: WinId, args: &Value) -> Result<Value>
         s.db_for(win).clear_permissions()?;
         done.push("permissions");
     }
+    super::sync::changed(s);
     Ok(json!({ "cleared": done }))
 }
 

@@ -75,6 +75,12 @@ const WORKSPACE_SWITCH: i32 = 100_000;
 const ADD_TO_GROUP: i32 = 1_000_000;
 const MOVE_TO: i32 = 1_000_000_000;
 
+/// Menu id of "Tabs from other devices" (only with a paired device).
+const DEVICES_ITEM: i32 = 22;
+const SEND_MENU: i32 = 124;
+/// The first device in "Send to device"; the others follow.
+const SEND_TO: i32 = 600;
+
 /// Menu id of the "Update available" item (opens the release page).
 const UPDATE_ITEM: i32 = 18;
 
@@ -105,6 +111,10 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
             _ => true,
         } {
             model.add_item(*id, Some(&cef_str(label)));
+        }
+        // Below "History".
+        if *id == 4 && super::sync::has_devices(s, win) {
+            model.add_item(DEVICES_ITEM, Some(&cef_str("Tabs from other devices")));
         }
         // Below the bookmarks entries.
         if *id == 6 && super::workspaces::offered(w.private, w.ai.is_some()) {
@@ -143,6 +153,11 @@ wrap_menu_model_delegate! {
                         super::tabs::new_tab(s, win, &url, super::tabs::NewTab::foreground());
                     });
                 }
+                return;
+            }
+            if command_id == DEVICES_ITEM {
+                let win = self.win;
+                later(move |s| commands::open_internal(s, win, "ferrite://history/#devices"));
                 return;
             }
             let Some(command) = ITEMS.iter().find(|(id, _, _)| *id == command_id).and_then(|(_, _, c)| *c) else {
@@ -322,7 +337,12 @@ pub fn show_tab_menu(
         return;
     };
     let pinned = s.tabs.get(&tab).is_some_and(|t| t.pinned);
-    let mut delegate = TabMenuDelegate::new(win, tab);
+    let targets = match s.tabs.get(&tab) {
+        Some(t) => super::sync::targets(s, win, &t.url),
+        None => Vec::new(),
+    };
+    let ids = targets.iter().map(|(id, _)| id.clone()).collect();
+    let mut delegate = TabMenuDelegate::new(win, tab, ids);
     let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
         return;
     };
@@ -339,6 +359,14 @@ pub fn show_tab_menu(
         }
     }
     model.set_enabled(107, (!w.closed_tabs.is_empty()) as i32);
+    if !targets.is_empty() {
+        model.add_separator();
+        if let Some(sub) = model.add_sub_menu(SEND_MENU, Some(&cef_str("Send to device"))) {
+            for (id, (_, name)) in (SEND_TO..).zip(&targets) {
+                sub.add_item(id, Some(&cef_str(&name.replace('&', "&&"))));
+            }
+        }
+    }
     organise_items(s, w, tab, &model);
     // "Let AI control this tab" only while AI control is on and the tab can
     // be handed over; a controlled tab offers to take it back.
@@ -621,11 +649,17 @@ wrap_menu_model_delegate! {
     struct TabMenuDelegate {
         win: WinId,
         tab: super::TabId,
+        devices: Vec<String>,
     }
 
     impl MenuModelDelegate {
         fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
             let (win, tab) = (self.win, self.tab);
+            let device = usize::try_from(command_id - SEND_TO).ok();
+            if let Some(to) = device.and_then(|i| self.devices.get(i)).cloned() {
+                later(move |s| super::sync::send_tab(s, tab, &to));
+                return;
+            }
             later(move |s| tab_menu_command(s, win, tab, command_id));
         }
     }

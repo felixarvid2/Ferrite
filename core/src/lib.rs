@@ -21,6 +21,7 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod spell;
+pub mod sync_data;
 pub mod tab_groups;
 pub mod update;
 pub mod workspaces;
