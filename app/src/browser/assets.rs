@@ -67,7 +67,15 @@ pub fn mime_for(name: &str) -> &'static str {
 /// `common.css` and `chrome.css`, followed by the colour themes. Ferrite-mcp
 /// keeps the Kladd look.
 pub fn get(name: &str) -> Option<Vec<u8>> {
+    if name == "i18n.js" {
+        return Some(ferrite_core::i18n::script().into_bytes());
+    }
     let mut bytes = raw(name)?;
+    if name.ends_with(".html") {
+        if let Ok(page) = std::str::from_utf8(&bytes) {
+            bytes = ferrite_core::i18n::html(page).into_bytes();
+        }
+    }
     if !ferrite_mcp::edition::MCP_EDITION {
         match name {
             "common.css" => {

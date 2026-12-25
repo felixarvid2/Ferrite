@@ -163,6 +163,7 @@ fn main() {
     }
     clear_site_data_if_requested(&paths);
     let settings = Settings::load(&paths.settings);
+    ferrite_core::i18n::init(&settings.language, &ferrite_core::i18n::system_language());
     let _ = engine::app::BROWSER_SWITCHES.set(browser::chromium_switches(&settings));
 
     let exe_dir = std::env::current_exe()

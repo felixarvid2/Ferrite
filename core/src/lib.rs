@@ -11,6 +11,7 @@ pub mod downloads;
 pub mod extension_ui;
 pub mod extensions;
 pub mod history;
+pub mod i18n;
 pub mod importer;
 pub mod omnibox;
 pub mod passcli;

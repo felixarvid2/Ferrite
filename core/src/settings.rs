@@ -26,6 +26,8 @@ pub enum StartupMode {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
+    /// `system` or a code from [`crate::i18n::LANGUAGES`]; used from the next start.
+    pub language: String,
     pub theme: Theme,
     /// Accent and tint of the UI (standard Ferrite only).
     pub color_theme: ColorTheme,
@@ -101,6 +103,7 @@ impl Default for Settings {
             .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
             .unwrap_or_else(|| "Downloads".into());
         Settings {
+            language: "system".into(),
             theme: Theme::Dark,
             color_theme: ColorTheme::Default,
             search_engine: "google".into(),
@@ -190,6 +193,9 @@ impl Settings {
             sites.dedup();
             sites
         };
+        if !crate::i18n::LANGUAGES.iter().any(|l| l.0 == next.language) {
+            next.language = "system".into();
+        }
         next.spellcheck_languages = crate::spell::normalize(&next.spellcheck_languages);
         next.default_zoom_percent = next.default_zoom_percent.clamp(25, 500);
         next.reader.size = crate::reader::snap_size(next.reader.size);
