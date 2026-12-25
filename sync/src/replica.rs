@@ -120,8 +120,10 @@ impl Replica {
         self.entries.remove(&(c.to_string(), id.to_string()));
     }
 
-    fn put(&mut self, r: Record, here: bool, src: Option<(String, String)>) {
-        self.seq += 1;
+    fn put(&mut self, now: u64, r: Record, here: bool, src: Option<(String, String)>) {
+        // Never below the clock: if this file is put back from a backup, what
+        // is stored afterwards must still be above what peers have had.
+        self.seq = now.max(self.seq.saturating_add(1));
         let seq = self.seq;
         self.entries.insert(r.key(), Entry { r, seq, here, src });
     }
@@ -151,7 +153,7 @@ impl Replica {
             d: ctx.me.into(),
             extra,
         };
-        self.put(r, here, None);
+        self.put(ctx.now, r, here, None);
     }
 
     pub fn delete(&mut self, ctx: Ctx, c: &str, id: &str) {
@@ -205,7 +207,7 @@ impl Replica {
             bytes += weight(&r);
             let here = old.is_some_and(|e| e.here);
             self.clock = self.clock.max(r.t);
-            self.put(r, here, Some((src.0.into(), src.1.into())));
+            self.put(ctx.now, r, here, Some((src.0.into(), src.1.into())));
         }
     }
 

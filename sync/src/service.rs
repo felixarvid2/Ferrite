@@ -218,7 +218,8 @@ impl Service {
         self.inner.changed.notify_all();
     }
 
-    /// The application's data changed (bookmarks, history, settings or tabs).
+    /// The application's data changed (bookmarks, history, settings or tabs),
+    /// or [`Engine::set_collections`] was called.
     pub fn local_changed(&self) {
         let mut ctl = self.inner.ctl();
         let now = Instant::now();
@@ -968,7 +969,9 @@ impl Inner {
                 seen_retry = seen_retry.max(ctl.retry);
                 ctl.conns.values().any(|c| c.peer.as_deref() == Some(peer))
             };
-            if !connected {
+            if connected {
+                backoff = Duration::from_secs(1);
+            } else {
                 let started = Instant::now();
                 if let Err(e) = self.connect(&known) {
                     tracing::debug!("sync: {}: {e:#}", known.name);

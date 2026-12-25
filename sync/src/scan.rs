@@ -215,8 +215,15 @@ pub(crate) fn plan(replica: &Replica, ctx: Ctx, scanned: &Scanned) -> Changes {
     if scanned.want.history {
         let rows = history_rows(&local.history, ctx.now);
         let have: HashMap<&str, &HistoryItem> = rows.iter().map(|h| (h.url.as_str(), h)).collect();
+        // A full list cannot show entries older than its end; do not keep
+        // handing those back.
+        let floor = if local.history.len() >= HISTORY_MAX {
+            rows.last().map_or(0, |h| h.last)
+        } else {
+            i64::MIN
+        };
         for (id, e) in replica.collection(HISTORY) {
-            if e.r.deleted() {
+            if e.r.deleted() || (e.r.u64("last") as i64) < floor {
                 continue;
             }
             let url = e.r.str("url");

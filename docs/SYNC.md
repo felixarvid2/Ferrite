@@ -56,7 +56,8 @@ Shared settings: `search_engine`, `custom_search_url`, `homepage`, `adblock_enab
 keeps and passes it on. The user chooses per device which collections take part (not `sent`).
 
 **Replica.** Each device keeps all records in `sync/replica.json` with a random `epoch` and gives each record it
-stores a growing local `seq`. A peer remembers `(epoch, seq)` of the last change it got, and asks for what is newer.
+stores a growing local `seq` (at least the time in milliseconds, so that a replica restored from a backup does
+not reuse numbers). A peer remembers `(epoch, seq)` of the last change it got, and asks for what is newer.
 So changes also travel through a third device. The numbers received are kept in `replica.json` too, so they are
 never ahead of the records. A peer with another epoch gets everything. Deleted records are forgotten after
 180 days. A peer that was away longer than that still gets only what is newer than the number it has, and sends

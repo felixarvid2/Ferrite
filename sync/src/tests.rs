@@ -641,7 +641,8 @@ fn moving_one_bookmark_changes_one_record() {
         d.tree.insert(1, last);
     });
     a.scan();
-    assert_eq!(a.seq(), seq + 1);
+    let entries = a.engine.replica().entries;
+    assert_eq!(entries.values().filter(|e| e.seq > seq).count(), 1);
     sync(&a, &b);
     assert_eq!(a.db(|d| d.outline()), b.db(|d| d.outline()));
 }
@@ -1070,75 +1071,156 @@ fn edit(n: &Node, rng: &mut Rng, serial: &mut u32, added: &mut BTreeSet<String>)
     })
 }
 
-#[test]
-fn random_edits_converge() {
-    for seed in 0..25 {
-        let mut rng = Rng::new(seed);
-        let nodes = [Node::new("a"), Node::new("b"), Node::flat("c")];
-        for n in &nodes {
-            n.db(|d| d.settings.insert("theme".into(), json!("dark")));
-        }
-        pair(&nodes[0], &nodes[1]);
-        pair(&nodes[0], &nodes[2]);
-        pair(&nodes[1], &nodes[2]);
-        let (mut serial, mut added, mut removed) = (0, BTreeSet::new(), BTreeSet::new());
-        let pairs = [(0, 1), (0, 2), (1, 2)];
-        for _ in 0..80 {
-            if rng.below(5) == 0 {
-                let (x, y) = pairs[rng.below(3)];
-                sync(&nodes[x], &nodes[y]);
-            } else {
-                let n = &nodes[rng.below(3)];
-                removed.extend(edit(n, &mut rng, &mut serial, &mut added));
+fn converge(seed: u64, mishaps: bool) {
+    let mut rng = Rng::new(seed);
+    let mut nodes = [Node::new("a"), Node::new("b"), Node::flat("c")];
+    for n in &nodes {
+        n.db(|d| d.settings.insert("theme".into(), json!("dark")));
+    }
+    pair(&nodes[0], &nodes[1]);
+    pair(&nodes[0], &nodes[2]);
+    pair(&nodes[1], &nodes[2]);
+    let (mut serial, mut added, mut removed) = (0, BTreeSet::new(), BTreeSet::new());
+    let pairs = [(0, 1), (0, 2), (1, 2)];
+    for _ in 0..120 {
+        let k = if mishaps { rng.below(30) } else { 0 };
+        if k == 29 {
+            let n = rng.below(3);
+            match rng.below(4) {
+                0 => {
+                    removed.extend(nodes[n].db(|d| d.urls()));
+                    nodes[n].db(|d| {
+                        d.instance += 1;
+                        d.tree.clear();
+                        d.flat_rows.clear();
+                        d.history.clear();
+                    });
+                }
+                1 => {
+                    std::fs::write(nodes[n].dir.path().join("replica.json"), b"x").unwrap();
+                    nodes[n].reopen();
+                }
+                2 => {
+                    let off = Collections {
+                        bookmarks: false,
+                        history: rng.below(2) == 0,
+                        ..Collections::default()
+                    };
+                    nodes[n].engine.set_collections(off).unwrap();
+                }
+                _ => {
+                    nodes[n]
+                        .engine
+                        .set_collections(Collections::default())
+                        .unwrap();
+                }
             }
-        }
-        for _ in 0..3 {
-            for (x, y) in pairs {
-                sync(&nodes[x], &nodes[y]);
+        } else if k == 28 {
+            // Dies between apply and save.
+            let (x, y) = pairs[rng.below(3)];
+            let saved = std::fs::read(nodes[x].dir.path().join("replica.json")).ok();
+            sync(&nodes[x], &nodes[y]);
+            if let Some(saved) = saved {
+                std::fs::write(nodes[x].dir.path().join("replica.json"), saved).unwrap();
+                nodes[x].reopen();
             }
+        } else if rng.below(5) == 0 {
+            let (x, y) = pairs[rng.below(3)];
+            sync(&nodes[x], &nodes[y]);
+        } else {
+            let n = &nodes[rng.below(3)];
+            removed.extend(edit(n, &mut rng, &mut serial, &mut added));
         }
-        let [a, b, c] = &nodes;
-        let outline = a.db(|d| d.outline());
-        assert_eq!(outline, b.db(|d| d.outline()), "seed {seed}");
-        assert_eq!(a.db(|d| d.urls()), c.db(|d| d.urls()), "seed {seed}");
-        let titles: HashMap<String, String> = c.db(|d| {
-            d.flat_rows
-                .iter()
-                .map(|r| (r.url.clone(), r.title.clone()))
-                .collect()
-        });
-        for (url, title) in titles {
-            let line = format!("/{title}|{url}");
-            assert!(
-                outline.iter().any(|l| l.ends_with(&line)),
-                "seed {seed}: {line}"
-            );
-        }
-        let kept = a.db(|d| d.urls());
-        for url in added.difference(&removed) {
-            assert!(kept.contains(url), "seed {seed}: lost {url}");
-        }
-        for n in [b, c] {
-            assert_eq!(
-                a.db(|d| d.history.clone()),
-                n.db(|d| d.history.clone()),
-                "seed {seed}"
-            );
-            assert_eq!(
-                a.db(|d| d.settings.clone()),
-                n.db(|d| d.settings.clone()),
-                "seed {seed}"
-            );
-        }
-        // Settled: nothing keeps changing on its own.
-        let seqs: Vec<u64> = nodes.iter().map(Node::seq).collect();
+    }
+    for n in &nodes {
+        n.engine.set_collections(Collections::default()).unwrap();
+    }
+    for _ in 0..4 {
         for (x, y) in pairs {
             sync(&nodes[x], &nodes[y]);
         }
+    }
+    let [a, b, c] = &nodes;
+    let outline = a.db(|d| d.outline());
+    assert_eq!(outline, b.db(|d| d.outline()), "seed {seed}");
+    assert_eq!(a.db(|d| d.urls()), c.db(|d| d.urls()), "seed {seed}");
+    let titles: HashMap<String, String> = c.db(|d| {
+        d.flat_rows
+            .iter()
+            .map(|r| (r.url.clone(), r.title.clone()))
+            .collect()
+    });
+    for (url, title) in titles {
+        let line = format!("/{title}|{url}");
+        assert!(
+            outline.iter().any(|l| l.ends_with(&line)),
+            "seed {seed}: {line}"
+        );
+    }
+    let kept = a.db(|d| d.urls());
+    for url in added.difference(&removed) {
+        assert!(kept.contains(url), "seed {seed}: lost {url}");
+    }
+    for n in [b, c] {
         assert_eq!(
-            seqs,
-            nodes.iter().map(Node::seq).collect::<Vec<_>>(),
+            a.db(|d| d.history.clone()),
+            n.db(|d| d.history.clone()),
+            "seed {seed}"
+        );
+        assert_eq!(
+            a.db(|d| d.settings.clone()),
+            n.db(|d| d.settings.clone()),
             "seed {seed}"
         );
     }
+    // Settled: nothing keeps changing on its own.
+    let seqs: Vec<u64> = nodes.iter().map(Node::seq).collect();
+    for (x, y) in pairs {
+        sync(&nodes[x], &nodes[y]);
+    }
+    assert_eq!(
+        seqs,
+        nodes.iter().map(Node::seq).collect::<Vec<_>>(),
+        "seed {seed}"
+    );
+}
+
+#[test]
+fn random_edits_converge() {
+    for seed in 0..25 {
+        converge(seed, false);
+    }
+}
+
+/// Also with replaced databases, broken replicas, collections switched off and
+/// deaths before saving.
+#[test]
+fn random_edits_and_mishaps_converge() {
+    for seed in 0..25 {
+        converge(seed, true);
+    }
+}
+
+#[test]
+fn a_large_tree_travels_in_several_messages() {
+    let (a, b) = joined();
+    let outer = a.folder("outer", LocalParent::Bar);
+    let inner = a.folder("inner", LocalParent::Key(outer));
+    a.db(|d| {
+        for i in 0..1300 {
+            let url = format!("https://{i}.example/");
+            d.add(LocalParent::Key(inner), &format!("t{i}"), &url, false);
+        }
+    });
+    a.scan();
+    // Stored again after their children, so they arrive in a later message.
+    a.db(|d| {
+        for r in d.tree.iter_mut().filter(|r| r.folder) {
+            r.title.push('!');
+        }
+    });
+    sync(&a, &b);
+    let outline = a.db(|d| d.outline());
+    assert_eq!(outline.len(), 1302);
+    assert_eq!(outline, b.db(|d| d.outline()));
 }
