@@ -190,42 +190,57 @@ fn handshake_state(
     })
 }
 
-/// Connect side. `secret` is the one from a pairing code.
+/// The first message of a reconnect: when it was made, and the sender's
+/// one-time key, by which a repeat is known.
+pub(crate) struct First {
+    pub sent: u64,
+    pub ephemeral: [u8; 32],
+}
+
+/// Connect side. `secret` is the one from a pairing code; without one the
+/// first message carries `now`, encrypted.
 pub(crate) fn initiate(
     stream: &mut TcpStream,
     private: &[u8; 32],
     remote: &[u8; 32],
     secret: Option<&[u8; 32]>,
+    now: u64,
     deadline: Instant,
 ) -> Result<Channel> {
     let mut hs = handshake_state(private, Some(remote), secret)?;
     let mut buf = [0; MAX_HANDSHAKE];
-    let n = hs.write_message(&[], &mut buf)?;
+    let time = now.to_be_bytes();
+    let payload: &[u8] = if secret.is_some() { &[] } else { &time };
+    let n = hs.write_message(payload, &mut buf)?;
     write_frame(stream, buf.get(..n).unwrap_or_default())?;
     let reply = read_frame(stream, MAX_HANDSHAKE, Some(deadline))?;
     hs.read_message(&reply, &mut buf)?;
     finish(stream, hs)
 }
 
-/// Listen side, first half: whom the first message claims to be, and whether
-/// it is a pairing attempt. Nothing is sent. The claim is only proven by the
-/// first transport message.
+/// Listen side, first half: whom the first message claims to be, and for a
+/// reconnect when it was made (`None`: a pairing attempt). Nothing is sent. The
+/// claim is only proven by the first transport message.
 pub(crate) fn accept(
     stream: &mut TcpStream,
     private: &[u8; 32],
     secret: Option<&[u8; 32]>,
     deadline: Instant,
-) -> Result<(HandshakeState, bool)> {
+) -> Result<(HandshakeState, Option<First>)> {
     let first = read_frame(stream, MAX_HANDSHAKE, Some(deadline))?;
     let mut buf = [0; MAX_HANDSHAKE];
     let mut hs = handshake_state(private, None, None)?;
-    if hs.read_message(&first, &mut buf).is_ok() {
-        return Ok((hs, false));
+    if let Ok(n) = hs.read_message(&first, &mut buf) {
+        let time = buf.get(..n).unwrap_or_default();
+        let sent = u64::from_be_bytes(time.try_into().context("no time")?);
+        let ephemeral = first.get(..32).and_then(|e| e.try_into().ok());
+        let ephemeral = ephemeral.context("short handshake")?;
+        return Ok((hs, Some(First { sent, ephemeral })));
     }
     let secret = secret.context("not a handshake")?;
     let mut hs = handshake_state(private, None, Some(secret))?;
     hs.read_message(&first, &mut buf)?;
-    Ok((hs, true))
+    Ok((hs, None))
 }
 
 /// Listen side, second half, after the caller has accepted the key.

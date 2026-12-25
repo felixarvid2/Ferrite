@@ -27,6 +27,10 @@ const MAX_ID: usize = 128;
 const MAX_VALUE_BYTES: usize = 64 * 1024;
 const MAX_EXTRA_BYTES: usize = 4 * 1024;
 const MAX_AHEAD_MS: u64 = DAY_MS;
+/// How deep a value may be nested.
+const MAX_DEPTH: usize = 16;
+/// How far a peer's stamps move our own clock ahead of our time.
+const MAX_CLOCK_LEAD_MS: u64 = 5 * 60 * 1000;
 
 /// One synced item. `v == null` means deleted.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -92,6 +96,11 @@ pub(crate) fn hlc(ms: u64) -> u64 {
 pub(crate) fn tick(last: &mut u64, now_ms: u64) -> u64 {
     *last = hlc(now_ms).max(last.saturating_add(1));
     *last
+}
+
+/// A peer's stamp as far as our own clock follows it.
+pub(crate) fn follow(t: u64, now_ms: u64) -> u64 {
+    t.min(hlc(now_ms.saturating_add(MAX_CLOCK_LEAD_MS)))
 }
 
 /// A stamp more than a day ahead would win over every later edit; refuse it.
@@ -182,6 +191,21 @@ fn valid_tabs(v: &Value) -> bool {
         })
 }
 
+/// Is `v` nested deeper than `left`? A scalar has depth 0.
+fn deeper_than(v: &Value, left: usize) -> bool {
+    match v {
+        Value::Array(a) => left == 0 || a.iter().any(|v| deeper_than(v, left - 1)),
+        Value::Object(o) => left == 0 || o.values().any(|v| deeper_than(v, left - 1)),
+        _ => false,
+    }
+}
+
+/// A time in milliseconds that is a number, not negative and at most a day ahead.
+fn past_or_near(v: Option<&Value>, now_ms: u64) -> bool {
+    v.and_then(Value::as_u64)
+        .is_some_and(|t| t <= now_ms.saturating_add(MAX_AHEAD_MS))
+}
+
 /// Check a record from the network or from disk. Unknown collections only have
 /// size limits: they are kept and passed on, never acted upon.
 pub(crate) fn valid(r: &Record, now_ms: u64) -> bool {
@@ -200,6 +224,9 @@ pub(crate) fn valid(r: &Record, now_ms: u64) -> bool {
     } else {
         MAX_VALUE_BYTES
     };
+    if deeper_than(&r.v, MAX_DEPTH) || r.extra.values().any(|v| deeper_than(v, MAX_DEPTH - 1)) {
+        return false;
+    }
     if size(&r.v) > limit
         || (!r.extra.is_empty() && size(&Value::Object(r.extra.clone())) > MAX_EXTRA_BYTES)
     {
@@ -225,7 +252,13 @@ pub(crate) fn valid(r: &Record, now_ms: u64) -> bool {
             };
             kind_ok && title_ok("title") && valid_id(r.str("parent")) && valid_pos(r.str("pos"))
         }
-        HISTORY => web_url(r.str("url")) && title_ok("title"),
+        HISTORY => {
+            let count = r.v.get("count").and_then(Value::as_u64);
+            web_url(r.str("url"))
+                && title_ok("title")
+                && past_or_near(r.v.get("last"), now_ms)
+                && count.is_some_and(|c| c <= i32::MAX as u64)
+        }
         TABS => valid_tabs(&r.v),
         SETTINGS => valid_setting(&r.id, &r.v),
         SENT => {
@@ -233,6 +266,7 @@ pub(crate) fn valid(r: &Record, now_ms: u64) -> bool {
                 && title_ok("title")
                 && valid_id(r.str("to"))
                 && valid_id(r.str("from"))
+                && past_or_near(r.v.get("at"), now_ms)
         }
         _ => true,
     }
@@ -294,6 +328,55 @@ mod tests {
         assert!(too_far_ahead(u64::MAX, now));
         let mut max = u64::MAX;
         assert_eq!(tick(&mut max, now), u64::MAX);
+    }
+
+    fn nested(depth: usize) -> Value {
+        (0..depth).fold(json!(1), |v, _| json!([v]))
+    }
+
+    #[test]
+    fn deep_values_refused() {
+        assert!(valid(&record("new_thing", nested(16)), 1000));
+        assert!(!valid(&record("new_thing", nested(17)), 1000));
+        let mut r = record("new_thing", json!(1));
+        r.extra.insert("x".into(), nested(15));
+        assert!(valid(&r, 1000));
+        r.extra.insert("x".into(), nested(16));
+        assert!(!valid(&r, 1000));
+    }
+
+    #[test]
+    fn times_and_counts_in_range() {
+        let now = 10 * DAY_MS;
+        let history = |last: Value, count: Value| {
+            record(
+                HISTORY,
+                json!({"url":"https://a.com/","title":"a","last":last,"count":count}),
+            )
+        };
+        assert!(valid(&history(json!(now + DAY_MS), json!(i32::MAX)), now));
+        assert!(valid(&history(json!(0), json!(0)), now));
+        for (last, count) in [
+            (json!(now + DAY_MS + 1), json!(1)),
+            (json!(-1), json!(1)),
+            (json!("1"), json!(1)),
+            (json!(1), json!(-1)),
+            (json!(1), json!(i32::MAX as u64 + 1)),
+            (json!(1), Value::Null),
+        ] {
+            assert!(
+                !valid(&history(last.clone(), count.clone()), now),
+                "{last} {count}"
+            );
+        }
+        let sent = |at: u64| {
+            record(
+                SENT,
+                json!({"to":"a","from":"b","url":"https://a.com/","title":"","at":at}),
+            )
+        };
+        assert!(valid(&sent(now + DAY_MS), now));
+        assert!(!valid(&sent(now + DAY_MS + 1), now));
     }
 
     fn record(c: &str, v: Value) -> Record {

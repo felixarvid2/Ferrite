@@ -50,6 +50,8 @@ pub(crate) fn scan(
         // its items are fetched, not removed.
         forget_here(replica, BOOKMARKS);
     }
+    // Neither history nor the tabs of others are kept while switched off.
+    replica.drop_unwanted(ctx.me, want);
     if want.history {
         scan_history(replica, ctx, &local.history);
     } else {
@@ -87,7 +89,7 @@ fn history_rows(rows: &[HistoryItem], now: u64) -> Vec<HistoryItem> {
             url: h.url.clone(),
             title: clip(&h.title, MAX_TITLE).into(),
             last: h.last,
-            count: h.count.max(0),
+            count: h.count.clamp(0, i64::from(i32::MAX)),
         })
         .collect();
     list.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.url.cmp(&b.url)));
@@ -108,21 +110,31 @@ fn scan_history(replica: &mut Replica, ctx: Ctx, rows: &[HistoryItem]) {
     // A full list says nothing about what is older than its last entry.
     let floor = (rows.len() >= HISTORY_MAX).then(|| list.last().map_or(0, |h| h.last));
     let mut present = HashSet::new();
+    let resumed = std::mem::take(&mut replica.history_resumed);
     for h in &list {
         let id = history_id(&h.url);
         let entry = replica.get(HISTORY, &id);
         let change = match entry {
             None => true,
-            Some(e) if e.r.deleted() => true,
+            // History was off: a row older than a deletion does not undo it.
+            Some(e) if e.r.deleted() => !resumed || h.last > ms_of(e.r.t) as i64,
             // Found here for the first time: the newer visit wins.
             Some(e) if !e.here => h.last > e.r.u64("last") as i64,
             Some(e) => !matches_history(&e.r, h),
         };
         if change {
-            let stamp = (entry.is_none() && !replica.merged).then_some(replica.base);
+            let stamp = match entry {
+                None if !replica.merged => Some(replica.base),
+                // Back after being off: as old as the visit, so that a peer's
+                // newer visit of the same page wins.
+                None if resumed => Some(hlc((h.last.max(0) as u64).min(ctx.now))),
+                _ => None,
+            };
             replica.write(ctx, HISTORY, &id, history_value(h), stamp);
         }
-        replica.set_here(HISTORY, &id, true);
+        if replica.get(HISTORY, &id).is_some_and(|e| !e.r.deleted()) {
+            replica.set_here(HISTORY, &id, true);
+        }
         present.insert(id);
     }
     let gone: Vec<(String, i64)> = replica

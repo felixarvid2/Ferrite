@@ -31,15 +31,20 @@ class SyncHost(private val ctx: Context) : HostCallbacks {
         val o = JSONObject(changes)
         val app = ctx.app
         val settings = o.optJSONObject("settings")?.takeIf { it.length() > 0 }
+        var browsing = false
         try {
             app.db.applySync(SyncJson.bookmarkChanges(o), SyncJson.historyChanges(o)) {
-                if (settings != null) app.settings.applyShared(settings)
+                if (settings != null) {
+                    val before = app.settings.shared()
+                    app.settings.applyShared(settings)
+                    browsing = before.browsingDiffers(app.settings.shared())
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "applying changes", e)
             throw e
         }
-        if (settings != null) SyncManager.settingsApplied()
+        if (settings != null) SyncManager.settingsApplied(browsing)
     }
 
     override fun received(pages: String) = SyncManager.received(SyncJson.pages(JSONArray(pages)))

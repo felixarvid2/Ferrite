@@ -7,9 +7,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import se.ferrite.browser.BrowserActivity
+import se.ferrite.browser.R
 import se.ferrite.browser.Settings
 import se.ferrite.browser.app
 import java.io.File
@@ -259,8 +261,12 @@ object SyncManager {
         }
     }
 
-    fun settingsApplied() {
-        main.post { browser?.syncedSettings() }
+    /** [browsing]: the search engine, home page or ad blocking changed. */
+    fun settingsApplied(browsing: Boolean) {
+        main.post {
+            browser?.syncedSettings()
+            if (browsing && inUse) Toast.makeText(ctx, R.string.sync_browsing_changed, Toast.LENGTH_LONG).show()
+        }
     }
 
     private val pendingLock = Any()

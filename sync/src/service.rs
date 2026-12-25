@@ -1,7 +1,7 @@
 //! The threads: listening, connecting, and one session per connection.
 
 use std::collections::{HashMap, HashSet};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -13,12 +13,15 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC
 
 use crate::engine::{b64, key32, random, Engine, Incoming, Peer, PeerInfo};
 use crate::wire::{self, Have, Msg};
-use crate::{net, DeviceTabs, Host, Status};
+use crate::{net, Collections, DeviceTabs, Host, Status};
 
 pub const DEFAULT_PORT: u16 = 47653;
 
-const MAX_INCOMING: usize = 8;
-const MAX_ATTEMPTS: u32 = 5;
+/// Incoming connections that have not proven a paired key yet.
+const MAX_UNPROVEN: usize = 8;
+const MAX_UNPROVEN_PER_ADDRESS: usize = 3;
+/// Incoming connections of paired devices.
+const MAX_PROVEN: usize = 16;
 /// Short, so that `stop` never waits long for a connect in progress.
 const CONNECT: Duration = Duration::from_millis(800);
 const WRITE: Duration = Duration::from_secs(30);
@@ -69,7 +72,6 @@ pub struct PairingCode {
 struct Code {
     secret: [u8; 32],
     expires: Instant,
-    attempts_failed: u32,
     /// Its device is being stored.
     used: bool,
 }
@@ -84,10 +86,20 @@ enum Cmd {
     Stop,
 }
 
+/// Our replica's epoch and the engine's generation when a hello was sent.
+struct Tied {
+    epoch: String,
+    generation: u64,
+}
+
 struct Conn {
     stream: TcpStream,
     incoming: bool,
-    /// Set once the peer has proven its key.
+    /// Where it comes from.
+    addr: IpAddr,
+    /// The other side has proven a paired key (or the code's secret).
+    proven: bool,
+    /// Set once the peer is known.
     peer: Option<String>,
     cmd: Option<mpsc::Sender<Cmd>>,
 }
@@ -125,6 +137,17 @@ struct Ctl {
     retry: u64,
 }
 
+/// May one more incoming connection from `addr` be taken? `unproven` are the
+/// addresses of those that have not proven a key.
+fn admit(unproven: impl Iterator<Item = IpAddr>, addr: IpAddr) -> bool {
+    let (mut all, mut same) = (0, 0);
+    for a in unproven {
+        all += 1;
+        same += usize::from(a == addr);
+    }
+    all < MAX_UNPROVEN && same < MAX_UNPROVEN_PER_ADDRESS
+}
+
 struct Inner {
     engine: Arc<Engine>,
     host: Arc<dyn Host>,
@@ -134,6 +157,9 @@ struct Inner {
     /// does not lose its listener.
     listening: Mutex<()>,
     changed: Condvar,
+    /// Reconnects and queries already answered.
+    handshakes: Mutex<net::Seen>,
+    queries: Mutex<net::Seen>,
 }
 
 /// Sync while the application runs. Dropping it stops it. Do not call `stop`
@@ -151,6 +177,8 @@ impl Service {
             ctl: Mutex::default(),
             listening: Mutex::default(),
             changed: Condvar::new(),
+            handshakes: Mutex::default(),
+            queries: Mutex::default(),
         });
         // Look once at start for what changed while we were not running.
         if inner.engine.has_peers() {
@@ -187,7 +215,6 @@ impl Service {
         inner.ctl().code = Some(Code {
             secret,
             expires: Instant::now() + ttl,
-            attempts_failed: 0,
             used: false,
         });
         inner.changed.notify_all();
@@ -218,8 +245,19 @@ impl Service {
         self.inner.changed.notify_all();
     }
 
-    /// The application's data changed (bookmarks, history, settings or tabs),
-    /// or [`Engine::set_collections`] was called.
+    /// Choose which collections take part.
+    pub fn set_collections(&self, collections: Collections) -> Result<()> {
+        if self.inner.engine.set_collections(collections)? {
+            // What was switched on again is asked for in a new hello.
+            self.inner.close(|c| c.peer.is_some());
+            self.sync_now();
+        } else {
+            self.local_changed();
+        }
+        Ok(())
+    }
+
+    /// The application's data changed (bookmarks, history, settings or tabs).
     pub fn local_changed(&self) {
         let mut ctl = self.inner.ctl();
         let now = Instant::now();
@@ -504,7 +542,13 @@ impl Inner {
                 .iter()
                 .filter_map(|p| key32(&p.pair_key).ok())
                 .collect();
-            if let Some(reply) = net::answer(buf.get(..n).unwrap_or_default(), &keys, port) {
+            let packet = buf.get(..n).unwrap_or_default();
+            let now = self.engine.now();
+            let reply = {
+                let mut seen = self.queries.lock().unwrap_or_else(|e| e.into_inner());
+                net::answer(packet, &keys, port, &mut seen, now)
+            };
+            if let Some(reply) = reply {
                 let _ = udp.send_to(&reply, from);
             }
         }
@@ -516,10 +560,10 @@ impl Inner {
         stream.set_write_timeout(Some(WRITE)).ok()?;
         let _ = stream.set_nodelay(true);
         let clone = stream.try_clone().ok()?;
+        let addr = stream.peer_addr().ok()?.ip();
         let mut ctl = self.ctl();
-        if ctl.stop
-            || (incoming && ctl.conns.values().filter(|c| c.incoming).count() >= MAX_INCOMING)
-        {
+        let unproven = ctl.conns.values().filter(|c| c.incoming && !c.proven);
+        if ctl.stop || (incoming && !admit(unproven.map(|c| c.addr), addr)) {
             return None;
         }
         ctl.next_conn += 1;
@@ -529,11 +573,30 @@ impl Inner {
             Conn {
                 stream: clone,
                 incoming,
+                addr,
+                proven: false,
                 peer: None,
                 cmd: None,
             },
         );
         Some(id)
+    }
+
+    /// Count an incoming connection as one of a paired device's, if there is
+    /// room.
+    fn proven(&self, conn: u64, peer: &str) -> bool {
+        let mut ctl = self.ctl();
+        // Those of the same device are replaced by this one.
+        let others = ctl.conns.iter().filter(|(&id, c)| {
+            id != conn && c.incoming && c.proven && c.peer.as_deref() != Some(peer)
+        });
+        if others.count() >= MAX_PROVEN {
+            return false;
+        }
+        if let Some(c) = ctl.conns.get_mut(&conn) {
+            c.proven = true;
+        }
+        true
     }
 
     /// An incoming connection, from the first byte to the last.
@@ -547,32 +610,31 @@ impl Inner {
                 .filter(|c| !c.used && c.expires > Instant::now())
                 .map(|c| c.secret)
         };
-        let (hs, pairing) = wire::accept(
+        let (hs, first) = wire::accept(
             &mut stream,
             &identity.private_key()?,
             secret.as_ref(),
             deadline,
         )?;
+        let pairing = first.is_none();
         let claimed = b64(hs.get_remote_static().context("no remote key")?);
-        if !pairing {
+        if let Some(first) = first {
             ensure!(self.engine.peer(&claimed).is_some(), "unknown key");
+            let now = self.engine.now();
+            if !net::in_window(first.sent, now) {
+                self.status(Status::ClockSkew(claimed));
+                bail!("made more than an hour from now");
+            }
+            let mut seen = self.handshakes.lock().unwrap_or_else(|e| e.into_inner());
+            ensure!(seen.take(first.ephemeral, first.sent, now), "seen before");
         }
         // The first transport message proves the key (and, when pairing, the
         // secret); a replayed handshake cannot produce it.
-        let proof = wire::respond(&mut stream, hs).and_then(|mut channel| {
-            let hello = channel.rx.recv(Some(deadline))?;
-            ensure!(matches!(hello, Msg::Hello { .. }), "no hello");
-            Ok((channel, hello))
-        });
-        let (channel, hello) = match (proof, secret) {
-            (Ok(p), _) => p,
-            (Err(e), Some(secret)) if pairing => {
-                self.failed_attempt(&secret);
-                return Err(e);
-            }
-            (Err(e), _) => return Err(e),
-        };
+        let mut channel = wire::respond(&mut stream, hs)?;
+        let hello = channel.rx.recv(Some(deadline))?;
+        ensure!(matches!(hello, Msg::Hello { .. }), "no hello");
         let remote = b64(&channel.remote);
+        ensure!(self.proven(conn, &remote), "too many devices connected");
         if pairing {
             let Msg::Hello { name, kind, .. } = &hello else {
                 bail!("no hello");
@@ -608,22 +670,6 @@ impl Inner {
         self.session(conn, &remote, channel, Some(hello))
     }
 
-    fn failed_attempt(&self, secret: &[u8; 32]) {
-        let void = {
-            let mut ctl = self.ctl();
-            match &mut ctl.code {
-                Some(c) if c.secret == *secret && !c.used => {
-                    c.attempts_failed += 1;
-                    c.attempts_failed >= MAX_ATTEMPTS && ctl.code.take().is_some()
-                }
-                _ => false,
-            }
-        };
-        if void {
-            self.status(Status::PairingVoid);
-        }
-    }
-
     fn paired(&self, id: &str) {
         if let Some(info) = self.engine.peers().into_iter().find(|p| p.id == id) {
             self.status(Status::Paired(info));
@@ -650,6 +696,7 @@ impl Inner {
                     &identity.private_key()?,
                     &code.key,
                     Some(&code.secret),
+                    self.engine.now(),
                     Instant::now() + self.opts.handshake,
                 );
                 channel
@@ -680,13 +727,13 @@ impl Inner {
                     connect: true,
                 })
                 .and_then(|()| {
-                    let epoch = self.hello(&id, &mut channel)?;
+                    let tied = self.hello(&id, &mut channel)?;
                     let hello = channel.rx.recv(Some(Instant::now() + self.opts.handshake));
                     let hello = hello.context("the code was refused")?;
                     ensure!(matches!(hello, Msg::Hello { .. }), "the code was refused");
-                    Ok((epoch, hello))
+                    Ok((tied, hello))
                 });
-            let (epoch, hello) = match ready {
+            let (tied, hello) = match ready {
                 Ok(x) => x,
                 Err(e) => {
                     self.ctl().conns.remove(&conn);
@@ -705,7 +752,7 @@ impl Inner {
             }
             let (inner, peer) = (self.clone(), id.clone());
             self.spawn("sync-out", move || {
-                if let Err(e) = inner.run(conn, &peer, channel, epoch, hello) {
+                if let Err(e) = inner.run(conn, &peer, channel, tied, hello) {
                     tracing::debug!("sync: connection ended: {e:#}");
                 }
                 inner.ctl().conns.remove(&conn);
@@ -722,9 +769,11 @@ impl Inner {
         Err(last)
     }
 
-    /// Scan, then send our hello. Returns the epoch the session is tied to.
-    fn hello(&self, peer: &str, channel: &mut wire::Channel) -> Result<String> {
+    /// Scan, then send our hello. Returns what the session is tied to.
+    fn hello(&self, peer: &str, channel: &mut wire::Channel) -> Result<Tied> {
         self.engine.step(&*self.host, None)?;
+        // Read before what is asked for: a change in between ends the session.
+        let generation = self.engine.generation();
         let (epoch, have) = self.engine.have(peer);
         channel.tx.send(&Msg::Hello {
             proto: wire::PROTO,
@@ -736,7 +785,7 @@ impl Inner {
                 seq: have.seq,
             },
         })?;
-        Ok(epoch)
+        Ok(Tied { epoch, generation })
     }
 
     /// A session with a proven peer: exchange hellos, then changes.
@@ -750,14 +799,14 @@ impl Inner {
         if let Some(c) = self.ctl().conns.get_mut(&conn) {
             c.peer = Some(peer.into());
         }
-        let epoch = self.hello(peer, &mut channel)?;
+        let tied = self.hello(peer, &mut channel)?;
         let hello = match hello {
             Some(h) => h,
             None => channel
                 .rx
                 .recv(Some(Instant::now() + self.opts.handshake))?,
         };
-        self.run(conn, peer, channel, epoch, hello)
+        self.run(conn, peer, channel, tied, hello)
     }
 
     fn run(
@@ -765,7 +814,7 @@ impl Inner {
         conn: u64,
         peer: &str,
         channel: wire::Channel,
-        epoch: String,
+        tied: Tied,
         hello: Msg,
     ) -> Result<()> {
         let Msg::Hello {
@@ -779,6 +828,7 @@ impl Inner {
             bail!("no hello");
         };
         ensure!(proto == wire::PROTO, "unknown protocol version {proto}");
+        let Tied { epoch, generation } = tied;
         let cursor = self
             .engine
             .peer_hello(peer, &epoch, &peer_epoch, (&have.epoch, have.seq))?;
@@ -832,7 +882,8 @@ impl Inner {
                     let _ = stream.shutdown(Shutdown::Both);
                 })?
         };
-        let end = self.read_loop(&mut rx, &cmd, peer, &epoch, &peer_epoch);
+        let ids = (peer, epoch.as_str(), peer_epoch.as_str());
+        let end = self.read_loop(&mut rx, &cmd, ids, generation);
         let _ = cmd.send(Cmd::Stop);
         if let Some(c) = self.ctl().conns.get_mut(&conn) {
             let _ = c.stream.shutdown(Shutdown::Both);
@@ -848,9 +899,8 @@ impl Inner {
         &self,
         rx: &mut wire::Receiver,
         cmd: &mpsc::Sender<Cmd>,
-        peer: &str,
-        epoch: &str,
-        peer_epoch: &str,
+        (peer, epoch, peer_epoch): (&str, &str, &str),
+        generation: u64,
     ) -> Result<()> {
         loop {
             match rx.recv(None)? {
@@ -866,6 +916,7 @@ impl Inner {
                         records,
                         upto: seq,
                         more,
+                        generation,
                     };
                     let step = self
                         .engine
@@ -1049,6 +1100,7 @@ impl Inner {
             &targets,
             Duration::from_secs(1),
             self.opts.loopback,
+            self.engine.now(),
             || self.stopping(),
         )?;
         match found {
@@ -1067,6 +1119,7 @@ impl Inner {
             &identity.private_key()?,
             &key32(&peer.id)?,
             None,
+            self.engine.now(),
             Instant::now() + self.opts.handshake,
         );
         let channel = match channel {
@@ -1123,4 +1176,20 @@ fn parse_code(text: &str) -> Result<ParsedCode> {
             .decode_utf8_lossy()
             .into_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unproven_connections_are_limited() {
+        let ip = |n: u8| IpAddr::from([192, 168, 1, n]);
+        let admits = |list: &[u8], from: u8| admit(list.iter().map(|&n| ip(n)), ip(from));
+        assert!(admits(&[1, 1], 1));
+        assert!(!admits(&[1, 1, 1], 1));
+        assert!(admits(&[1, 1, 1], 2));
+        assert!(admits(&[1, 2, 3, 4, 5, 6, 7], 8));
+        assert!(!admits(&[1, 2, 3, 4, 5, 6, 7, 8], 9));
+    }
 }

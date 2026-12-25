@@ -187,6 +187,7 @@
     <string name="sync_enter_code">Ange kod</string>
     <string name="sync_enter_code_summary">Klistra in texten som visas med QR-koden.</string>
     <string name="sync_pair">Para ihop</string>
+    <string name="sync_browsing_changed">En annan enhet ändrade sökmotor, startsida eller blockering</string>
     <string name="sync_pairing">Parar ihop …</string>
     <string name="sync_paired_with">Ihopparad med %1$s</string>
     <string name="sync_devices">Enheter</string>

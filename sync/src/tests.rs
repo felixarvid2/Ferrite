@@ -381,6 +381,7 @@ fn sync(a: &Node, b: &Node) {
                             records,
                             upto,
                             more,
+                            generation: w.to.engine.generation(),
                         }),
                     )
                     .unwrap();
@@ -413,6 +414,7 @@ fn inject(to: &Node, from: &Node, records: Vec<Record>) {
                 records,
                 upto: have.seq,
                 more: false,
+                generation: to.engine.generation(),
             }),
         )
         .unwrap();
@@ -570,6 +572,7 @@ fn a_failed_apply_changes_nothing_and_is_retried() {
             records,
             upto,
             more,
+            generation: b.engine.generation(),
         }),
     );
     assert!(failed.is_err());
@@ -1223,4 +1226,195 @@ fn a_large_tree_travels_in_several_messages() {
     let outline = a.db(|d| d.outline());
     assert_eq!(outline.len(), 1302);
     assert_eq!(outline, b.db(|d| d.outline()));
+}
+
+fn visit(n: &Node, name: &str, last: i64) {
+    let url = format!("https://{name}.example/");
+    n.db(|d| {
+        d.history.insert(
+            url.clone(),
+            HistoryItem {
+                url: url.clone(),
+                title: name.into(),
+                last,
+                count: 1,
+            },
+        )
+    });
+}
+
+fn without(history: bool, tabs: bool) -> Collections {
+    Collections {
+        history,
+        tabs,
+        ..Collections::default()
+    }
+}
+
+fn saved(n: &Node) -> String {
+    std::fs::read_to_string(n.dir.path().join("replica.json")).unwrap()
+}
+
+fn titles(n: &Node) -> Vec<String> {
+    n.db(|d| d.history.values().map(|h| h.title.clone()).collect())
+}
+
+#[test]
+fn history_switched_off_is_not_stored_sent_or_received() {
+    let (a, b) = joined();
+    let now = a.engine.now() as i64;
+    visit(&a, "mine", now - 3000);
+    visit(&b, "theirs", now - 3000);
+    visit(&b, "gone", now - 3000);
+    sync(&a, &b);
+    b.db(|d| d.history.remove("https://gone.example/"));
+    sync(&a, &b);
+    assert!(saved(&a).contains("theirs.example"));
+
+    a.engine.set_collections(without(false, true)).unwrap();
+    let off = saved(&a);
+    assert!(
+        !off.contains("mine.example") && !off.contains("theirs.example"),
+        "{off}"
+    );
+    let tombstones = |n: &Node| {
+        let entries = n.engine.replica().entries;
+        entries
+            .values()
+            .filter(|e| e.r.c == "history" && e.r.deleted())
+            .count()
+    };
+    assert_eq!(tombstones(&a), 1, "earlier deletions still count");
+    // The database is the user's; new visits stay out, both ways.
+    assert_eq!(titles(&a), ["mine", "theirs"]);
+    visit(&a, "private-now", now - 1000);
+    visit(&b, "later", now - 1000);
+    sync(&a, &b);
+    assert!(!titles(&a).contains(&"later".to_string()));
+    assert!(!titles(&b).contains(&"private-now".to_string()));
+    assert!(!saved(&a).contains(".example/"), "{}", saved(&a));
+
+    // A device paired now gets none, not even through this one.
+    let c = Node::new("c");
+    pair(&a, &c);
+    sync(&a, &c);
+    assert!(titles(&c).is_empty());
+    assert!(!saved(&c).contains(r#""c":"history""#));
+
+    // Clearing while off leaves nothing.
+    a.db(|d| d.history.clear());
+    sync(&a, &b);
+    assert!(!saved(&a).contains(".example/"), "{}", saved(&a));
+    assert!(titles(&b).contains(&"mine".to_string()));
+
+    // On again: everything is fetched, also what came from here.
+    a.engine.set_collections(Collections::default()).unwrap();
+    sync(&a, &b);
+    // ("private-now" was cleared before it was ever sent.)
+    assert_eq!(titles(&a), ["later", "mine", "theirs"]);
+}
+
+#[test]
+fn history_on_again_keeps_deletions_and_newer_visits() {
+    let (a, b) = joined();
+    let now = a.engine.now() as i64;
+    visit(&a, "both", now - 9000);
+    visit(&a, "removed", now - 9000);
+    visit(&a, "offline", now - 9000);
+    sync(&a, &b);
+    // Deleted here and not yet sent.
+    a.db(|d| d.history.remove("https://offline.example/"));
+    a.scan();
+    a.engine.set_collections(without(false, true)).unwrap();
+    // Meanwhile b deletes one and visits another again.
+    b.db(|d| d.history.remove("https://removed.example/"));
+    visit(&b, "both", now - 1000);
+    sync(&a, &b);
+    a.engine.set_collections(Collections::default()).unwrap();
+    sync(&a, &b);
+    for n in [&a, &b] {
+        let history = n.db(|d| d.history.clone());
+        assert_eq!(
+            history.keys().collect::<Vec<_>>(),
+            ["https://both.example/"]
+        );
+        assert_eq!(history["https://both.example/"].last, now - 1000);
+    }
+}
+
+#[test]
+fn tabs_of_others_are_not_kept_while_tabs_are_off() {
+    let (a, b) = joined();
+    let tab = |name: &str| {
+        vec![Tab {
+            url: format!("https://{name}.example/"),
+            title: name.into(),
+        }]
+    };
+    a.db(|d| d.tabs = tab("tab-of-a"));
+    b.db(|d| d.tabs = tab("tab-of-b"));
+    sync(&a, &b);
+    assert_eq!(a.engine.devices_tabs().len(), 1);
+    a.engine.set_collections(without(true, false)).unwrap();
+    assert!(a.engine.devices_tabs().is_empty());
+    assert!(!saved(&a).contains("tab-of-b"));
+    b.db(|d| d.tabs = tab("new-tab-of-b"));
+    sync(&a, &b);
+    assert!(!saved(&a).contains("tab-of-b"), "{}", saved(&a));
+    // Our own are withdrawn there.
+    assert!(b.engine.devices_tabs().is_empty());
+    a.engine.set_collections(Collections::default()).unwrap();
+    sync(&a, &b);
+    assert_eq!(a.engine.devices_tabs()[0].tabs[0].title, "new-tab-of-b");
+    assert_eq!(b.engine.devices_tabs()[0].tabs[0].title, "tab-of-a");
+}
+
+#[test]
+fn a_fast_peer_clock_moves_ours_at_most_five_minutes() {
+    let (a, b) = joined();
+    a.bookmark("x");
+    sync(&a, &b);
+    let id = a.db(|d| d.tree[0].sync_id.clone().unwrap());
+    let mut ahead = b.engine.replica().get("bookmarks", &id).unwrap().r.clone();
+    ahead.t = hlc(b.engine.now() + DAY_MS - 60_000);
+    ahead.d = "stranger".into();
+    ahead.v["title"] = json!("from-the-future");
+    let other = record("new_thing", "n", json!(1), &b);
+    let mut far = other.clone();
+    far.id = "m".into();
+    far.t = ahead.t;
+    inject(&b, &a, vec![ahead.clone(), far, other]);
+    let limit = hlc(b.engine.now() + 5 * 60 * 1000) + 100;
+    assert!(b.engine.replica().clock <= limit);
+    // Editing it here still wins over the version from ahead.
+    b.db(|d| d.tree[0].title = "edited".into());
+    b.scan();
+    let r = b.engine.replica().get("bookmarks", &id).unwrap().r.clone();
+    assert_eq!(r.str("title"), "edited");
+    assert!(r.t > ahead.t);
+    assert!(b.engine.replica().clock <= limit);
+}
+
+#[test]
+fn a_first_exchange_outdates_a_deletion_from_ahead() {
+    let (a, b) = joined();
+    a.bookmark("x");
+    sync(&a, &b);
+    let c = Node::new("c");
+    c.bookmark("x");
+    pair(&a, &c);
+    c.scan();
+    let id = c.engine.replica();
+    let id = id.collection("bookmarks").next().unwrap().0.clone();
+    c.db(|d| {
+        if d.tree[0].sync_id.is_none() {
+            d.tree[0].sync_id = Some(id.clone());
+        }
+    });
+    let mut deletion = record("bookmarks", &id, Value::Null, &c);
+    deletion.t = hlc(c.engine.now() + DAY_MS / 2);
+    inject(&c, &a, vec![deletion.clone()]);
+    let r = c.engine.replica().get("bookmarks", &id).unwrap().r.clone();
+    assert!(!r.deleted() && r.t > deletion.t);
+    assert_eq!(c.db(|d| d.urls().len()), 1);
 }

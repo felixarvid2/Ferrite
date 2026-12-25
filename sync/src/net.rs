@@ -1,5 +1,6 @@
 //! Addresses on the home network, and finding a paired computer over UDP.
 
+use std::collections::HashMap;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -12,8 +13,41 @@ use crate::engine::random;
 
 const QUERY: &[u8; 4] = b"FSQ1";
 const ANSWER: &[u8; 4] = b"FSA1";
-const QUERY_LEN: usize = 4 + 16 + 32;
+const QUERY_LEN: usize = 4 + 16 + 8 + 32;
 const ANSWER_LEN: usize = 4 + 16 + 2 + 32;
+
+/// A query or reconnect made this much before or after our time is ignored.
+pub(crate) const REPLAY_WINDOW_MS: u64 = 3600 * 1000;
+/// Remembered at most, of each kind.
+const SEEN_MAX: usize = 4096;
+
+pub(crate) fn in_window(sent: u64, now: u64) -> bool {
+    sent.abs_diff(now) <= REPLAY_WINDOW_MS
+}
+
+/// What has been answered already, so that a recording of it is not. Only
+/// paired devices can add to it.
+#[derive(Default)]
+pub(crate) struct Seen(HashMap<[u8; 32], u64>);
+
+impl Seen {
+    /// Is this new and of about now? Then it is remembered until it is too old
+    /// to be accepted anyway.
+    pub fn take(&mut self, id: [u8; 32], sent: u64, now: u64) -> bool {
+        self.0.retain(|_, until| *until >= now);
+        if !in_window(sent, now) || self.0.contains_key(&id) {
+            return false;
+        }
+        if self.0.len() >= SEEN_MAX {
+            let oldest = self.0.iter().min_by_key(|(_, until)| **until);
+            if let Some(oldest) = oldest.map(|(id, _)| *id) {
+                self.0.remove(&oldest);
+            }
+        }
+        self.0.insert(id, sent.saturating_add(REPLAY_WINDOW_MS));
+        true
+    }
+}
 
 /// Only the home network is spoken to.
 pub(crate) fn allowed(ip: IpAddr, loopback: bool) -> bool {
@@ -123,16 +157,29 @@ pub(crate) fn pair_key(handshake_hash: &[u8]) -> Result<[u8; 32]> {
     Ok(h.finalize().into_bytes().into())
 }
 
-/// The answer to a query from one of our peers, if `packet` is one.
-pub(crate) fn answer(packet: &[u8], keys: &[[u8; 32]], port: u16) -> Option<Vec<u8>> {
+/// The answer to a query from one of our peers, if `packet` is one, made about
+/// now and not seen before.
+pub(crate) fn answer(
+    packet: &[u8],
+    keys: &[[u8; 32]],
+    port: u16,
+    seen: &mut Seen,
+    now: u64,
+) -> Option<Vec<u8>> {
     if packet.len() != QUERY_LEN || packet.get(..4)? != QUERY {
         return None;
     }
-    let (nonce, tag) = (packet.get(4..20)?, packet.get(20..)?);
+    let (nonce, time) = (packet.get(4..20)?, packet.get(20..28)?);
+    let tag = packet.get(28..)?;
     // verify_slice compares in constant time.
     let key = keys
         .iter()
-        .find(|k| mac(k, &[nonce]).is_some_and(|m| m.verify_slice(tag).is_ok()))?;
+        .find(|k| mac(k, &[nonce, time]).is_some_and(|m| m.verify_slice(tag).is_ok()))?;
+    let mut id = [0; 32];
+    id.get_mut(..16)?.copy_from_slice(nonce);
+    if !seen.take(id, u64::from_be_bytes(time.try_into().ok()?), now) {
+        return None;
+    }
     let port = port.to_be_bytes();
     let tag = mac(key, &[nonce, &port])?.finalize().into_bytes();
     Some([&ANSWER[..], nonce, &port[..], &tag[..]].concat())
@@ -149,6 +196,12 @@ fn check_answer(packet: &[u8], key: &[u8; 32], nonce: &[u8; 16]) -> Option<u16> 
     Some(u16::from_be_bytes(port))
 }
 
+fn query(key: &[u8; 32], nonce: &[u8; 16], now: u64) -> Option<Vec<u8>> {
+    let time = now.to_be_bytes();
+    let tag = mac(key, &[nonce, &time])?.finalize().into_bytes();
+    Some([&QUERY[..], nonce, &time, &tag[..]].concat())
+}
+
 /// Ask the network where the peer with this key is. Gives up after `wait`, or
 /// when `stop` says so.
 pub(crate) fn discover(
@@ -156,16 +209,16 @@ pub(crate) fn discover(
     targets: &[SocketAddr],
     wait: Duration,
     loopback: bool,
+    now: u64,
     stop: impl Fn() -> bool,
 ) -> Result<Option<SocketAddr>> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.set_broadcast(true)?;
     socket.set_read_timeout(Some(Duration::from_millis(100)))?;
     let nonce = random::<16>()?;
-    let Some(tag) = mac(key, &[&nonce]) else {
+    let Some(query) = query(key, &nonce, now) else {
         return Ok(None);
     };
-    let query = [&QUERY[..], &nonce[..], &tag.finalize().into_bytes()[..]].concat();
     for target in targets {
         if let Err(e) = socket.send_to(&query, target) {
             tracing::debug!("sync: query to {target}: {e}");
@@ -225,15 +278,44 @@ mod tests {
     fn answers_only_peers() {
         let (key, other) = ([1; 32], [2; 32]);
         let nonce = [3; 16];
-        let tag = mac(&key, &[&nonce]).unwrap().finalize().into_bytes();
-        let query = [&QUERY[..], &nonce[..], &tag[..]].concat();
-        assert!(answer(&query, &[other], 5).is_none());
-        assert!(answer(&query[..20], &[key], 5).is_none());
-        let reply = answer(&query, &[other, key], 4242).unwrap();
+        let now = 1_800_000_000_000;
+        let asked = query(&key, &nonce, now).unwrap();
+        let mut seen = Seen::default();
+        assert!(answer(&asked, &[other], 5, &mut seen, now).is_none());
+        assert!(answer(&asked[..20], &[key], 5, &mut seen, now).is_none());
+        let reply = answer(&asked, &[other, key], 4242, &mut seen, now).unwrap();
         assert_eq!(check_answer(&reply, &key, &nonce), Some(4242));
         assert_eq!(check_answer(&reply, &other, &nonce), None);
         let mut forged = reply.clone();
         forged[21] ^= 1;
         assert_eq!(check_answer(&forged, &key, &nonce), None);
+    }
+
+    #[test]
+    fn old_and_repeated_queries_are_ignored() {
+        let key = [1; 32];
+        let now = 1_800_000_000_000;
+        let mut seen = Seen::default();
+        let mut ask = |nonce: u8, sent: u64, now: u64| {
+            let asked = query(&key, &[nonce; 16], sent).unwrap();
+            answer(&asked, &[key], 5, &mut seen, now).is_some()
+        };
+        assert!(ask(1, now, now));
+        assert!(!ask(1, now, now), "a replay");
+        assert!(!ask(1, now, now + REPLAY_WINDOW_MS + 1), "an old one");
+        assert!(ask(2, now + REPLAY_WINDOW_MS, now));
+        assert!(!ask(3, now + REPLAY_WINDOW_MS + 1, now));
+        assert!(!ask(4, now - REPLAY_WINDOW_MS - 1, now));
+        // The time cannot be changed without the key.
+        let mut asked = query(&key, &[5; 16], 0).unwrap();
+        asked[20..28].copy_from_slice(&now.to_be_bytes());
+        assert!(answer(&asked, &[key], 5, &mut seen, now).is_none());
+        // Bounded.
+        for i in 0..SEEN_MAX as u32 + 10 {
+            let mut id = [9; 32];
+            id[..4].copy_from_slice(&i.to_be_bytes());
+            assert!(seen.take(id, now, now));
+        }
+        assert_eq!(seen.0.len(), SEEN_MAX);
     }
 }

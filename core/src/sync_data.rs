@@ -41,6 +41,20 @@ pub const SHARED_SETTINGS: [&str; 8] = [
     "color_theme",
 ];
 
+/// Did the search engine, the home page or ad blocking change between two
+/// results of [`shared_settings`]? The user is told when another device did.
+pub fn changes_browsing(before: &BTreeMap<String, Value>, after: &BTreeMap<String, Value>) -> bool {
+    [
+        "search_engine",
+        "custom_search_url",
+        "homepage",
+        "adblock_enabled",
+        "adblock_exceptions",
+    ]
+    .iter()
+    .any(|&k| before.get(k) != after.get(k))
+}
+
 const HISTORY_DAYS_MS: i64 = 90 * 24 * 3600 * 1000;
 const HISTORY_MAX: i64 = 5000;
 
@@ -705,6 +719,24 @@ mod tests {
         let mut taken = mine.clone();
         taken.apply_patch(&json!(shared_settings(&theirs))).unwrap();
         assert_eq!(shared_settings(&taken), shared_settings(&theirs));
+    }
+
+    #[test]
+    fn search_homepage_and_blocking_changes_are_told() {
+        let before = shared_settings(&Settings::default());
+        assert!(!changes_browsing(&before, &before));
+        for (patch, told) in [
+            (json!({"search_engine": "duckduckgo"}), true),
+            (json!({"homepage": "https://h.example/"}), true),
+            (json!({"adblock_enabled": false}), true),
+            (json!({"adblock_exceptions": ["a.com"]}), true),
+            (json!({"theme": "light", "send_do_not_track": true}), false),
+        ] {
+            let mut after = Settings::default();
+            after.apply_patch(&patch).unwrap();
+            let after = shared_settings(&after);
+            assert_eq!(changes_browsing(&before, &after), told, "{patch}");
+        }
     }
 
     #[test]
