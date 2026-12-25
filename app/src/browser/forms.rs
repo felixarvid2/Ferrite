@@ -10,7 +10,7 @@
 //! Web Audio.
 
 use super::cdp;
-use crate::engine::task::post_local_delayed;
+use crate::engine::task::{post_local, post_local_delayed};
 use cef::*;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -222,12 +222,17 @@ fn finish(inspection: &Shared, browser_id: i32, browser: Option<Browser>, only_i
     };
     FRAMES.with(|f| f.borrow_mut().remove(&browser_id));
     if let Some(mut b) = browser {
-        cdp::send(
-            &mut b,
-            "Runtime.releaseObjectGroup",
-            json!({ "objectGroup": GROUP }),
-        );
-        detach(&mut b);
+        // Not from inside a reply: Chromium answers `setAutoAttach` at once, and
+        // may not be telling its observers of two answers at the same time.
+        // Posted before whatever `done` posts, so it is over by then.
+        post_local(move || {
+            cdp::send(
+                &mut b,
+                "Runtime.releaseObjectGroup",
+                json!({ "objectGroup": GROUP }),
+            );
+            detach(&mut b);
+        });
     }
     done(report);
 }

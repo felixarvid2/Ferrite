@@ -30,7 +30,7 @@ binary with `include_bytes` (`app/src/browser/assets.rs`). Setting
 Each window is a CEF Views window with a vertical BoxLayout:
 
 1. Top: a privileged BrowserView for `ferrite://app/chrome.html`. It contains
-   the tab strip, toolbar, address bar with suggestions dropdown, bookmarks bar,
+   the tab strip, toolbar, address bar (its suggestion list is a view of its own over the page, see Suggestions), bookmarks bar,
    find bar, permission prompt bar, crash bar and toasts. The page reports its
    own height with a ResizeObserver, and Rust resizes the strip to match.
 2. Below: a content Panel with a FillLayout. It holds one BrowserView per tab.
@@ -81,7 +81,7 @@ what a Chrome window would have. The code is `app/src/browser/extensions.rs` (se
   view (see "Why Alloy"). It can show nothing else: new windows, files and DevTools shortcuts are filtered.
 
 Only normal windows of the standard edition get extensions. Private windows, AI windows (which have contexts
-of their own), the MCP edition and Android do not.
+of their own), workspaces with their own logins, the MCP edition and Android do not.
 
 Extension pages are not trusted (`may_open` in `core/src/extensions.rs`, `api.rs`):
 
@@ -95,8 +95,58 @@ Extension pages are not trusted (`may_open` in `core/src/extensions.rs`, `api.rs
 An extension with access to all sites can read and change every page in normal windows, as in Chrome. That
 includes pages an AI works in. The user decides at install.
 
-Not done yet: extension items in the page's context menu, side panels, toolbar badges and icons. From the
-background, `chrome.tabs.create` fails with "No current window", so a welcome page may not open.
+- **The workers and menus** (`extension_hub.rs`, see its header): DevTools watches for the workers of the
+  user's extensions and attaches to each, with `extension_shim.js`. Clicks, the tab list, badges and page
+  menu entries go through this connection.
+
+Not done yet: side panels. Known gaps are listed in [STATUS.md](STATUS.md).
+
+## Workspaces and tab groups
+
+- A window shows the tabs of one workspace. The tabs of the others are kept aside (`Win::tabs`,
+  `Win::parked`); their browsers stay hidden, like background tabs.
+- A workspace with its own logins has its own request context (`workspaces.rs`, `own_logins`). Moving a
+  tab into or out of it reloads the page there. Its tabs get no extensions.
+- The list is `workspaces.json` in the profile. Only normal windows of the standard edition get workspaces.
+- Tab groups (`groups.rs`, `core/src/tab_groups.rs`) keep their tabs next to each other inside a workspace.
+
+## Forms protection (`browser/forms.rs`)
+
+Before a tab is put to sleep or a window closes, the page is looked at over DevTools from an isolated world:
+typed text, changed boxes and lists, editable areas, playing audio and video, and `beforeunload` listeners of
+the main frame and its iframes. The page sees none of it. Closing asks only when the user has used the page.
+
+## Reader view (`browser/reader.rs`, `core/src/reader.rs`)
+
+Readability.js runs in an isolated world of the page. Its result is reduced to an allow-list in Rust and shown
+under `ferrite-reader://`, an origin of its own: the JSON API refuses it, its CSP allows no script, the
+address carries an unguessable token, and only main frames load it. Articles are kept in memory, per tab.
+
+## Zoom, spelling and suggestions
+
+- **Zoom** (`browser/zoom.rs`, `core/src/zoom.rs`): Chromium stores zoom per host. Ferrite keeps the address
+  bar's figure right, starts private and AI windows at the default, forgets sites, and writes the default
+  for new tabs.
+- **Spelling** (`browser/spellcheck.rs`, `core/src/spell.rs`): Chromium's own Hunspell. Ferrite passes the
+  settings to each context; the dictionaries come from Google when a language is first used.
+- **Suggestions** (`browser/suggest.rs`): a view of its own over the page. It cannot be activated, so the
+  address field keeps the keyboard.
+
+## Sync (`sync/`, `browser/sync.rs`)
+
+The engine is the crate `sync/` (`ferrite-sync`): no CEF, no SQLite. The desktop gives it a host interface
+(`ferrite_core::sync_data::DbHost`). The engine calls the host with its lock held, so the host never waits for
+the UI thread; the UI thread never calls the engine, a worker thread does. Nothing starts (no thread, no port)
+before a device is paired or a code is shown, and never in Ferrite-mcp. Design and protocol: [SYNC.md](SYNC.md).
+
+## Languages (`core/src/i18n.rs`)
+
+English text is the key: `tr("New tab")` returns the Swedish text from `resources/i18n/sv.json`, or the key
+itself. A unit test reads the sources and fails when a text has no translation or a translation has no text.
+The language is chosen once at start. Menus (`browser/menu.rs`) and the UI pages (including the agent panel)
+go through the same table. Text for AI clients and the log stays English.
+
+## Threading and state
 
 ## Threading and state
 
@@ -130,6 +180,12 @@ background, `chrome.tabs.create` fails with "No current window", so a welcome pa
 | `browser/permissions.rs` | Permission requests and decisions |
 | `browser/session.rs` | Session save and restore |
 | `browser/theme.rs` | Dark, light and system theme |
+| `browser/workspaces.rs`, `browser/groups.rs` | Workspaces (tabs kept aside per window, own-login contexts) and tab groups |
+| `browser/forms.rs` | Lost-form check before a tab sleeps or a window closes (DevTools, isolated world) |
+| `browser/extensions.rs`, `browser/extension_hub.rs`, `browser/extension_shim.js` | Chrome extensions: list, popups, connection to the workers |
+| `browser/reader.rs` | Reader view: article extraction in an isolated world, shown under `ferrite-reader://` |
+| `browser/zoom.rs`, `browser/spellcheck.rs`, `browser/suggest.rs` | Zoom per site, spell checking settings, suggestion list over the page |
+| `browser/sync.rs` | Sync service on the desktop (see `docs/SYNC.md`) |
 | `browser/assets.rs` | Embedded UI files |
 
 Outside `app/src`, `resources/adblock/` holds the static uBO scriptlet data
@@ -322,6 +378,7 @@ verified live (see STATUS.md).
   It is written with `clean_exit=false`, so a crash can be recovered.
 - On start, all normal windows are restored with their tabs, pinned state,
   active tab, bounds and maximized state. Background tabs are restored lazily.
+- Workspaces and tab groups are kept in `workspaces.json` and come back with the windows.
 - Settings choose between continuing where you left off, a new tab page, or the
   homepage. Restore after a crash can be turned on or off.
 

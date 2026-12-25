@@ -117,6 +117,35 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
     open the Chrome Web Store (`mcp/src/policy.rs`), so an AI cannot install an extension. `--disable-extensions`
     starts without them. Do not weaken any of this; an extension with access to all sites is the user's choice.
 
+18. **Extension hub** (`browser/extension_hub.rs`, `extension_shim.js`; standard edition, normal windows): the browser
+    attaches with DevTools to the workers of extensions the user installed, and to nothing else. Who is speaking follows
+    from the DevTools session, never from the message. Workers get tab ids and positions, no addresses or titles; the
+    shim asks Chromium for those, which applies the extension's own permissions. `activeTab` is given only by the user
+    choosing the extension (button, menu entry), for that page of that tab, and ends when it navigates. Badges, titles
+    and menu texts are untrusted text. `BrowserRef::Extension` (popups) may call nothing in the JSON API. Extension
+    pages and `chrome.tabs.*` must never reach `ferrite://`, private or AI windows, or workspaces with own logins.
+19. **Workspaces** (`browser/workspaces.rs`): own logins mean a `RequestContext` of their own, on disk under the profile;
+    everything done for a new context (scheme factories, preferences, permissions) must be done for these too. A tab
+    never changes context: moving it makes a new page. The `workspace_*`, `move_to_workspace` and `group_*` commands
+    are UI-only. MCP and the agent see parked tabs under the same `policy` as others.
+20. **Reader view** (`browser/reader.rs`, `core/src/reader.rs`): article HTML is untrusted. It is taken in an isolated
+    world, reduced to an allow-list in Rust, and shown at `ferrite-reader://article/<token>`: not `ferrite://`, so the
+    JSON API refuses it (`from_internal` in `scheme.rs` must keep the colon in `ferrite:`), CSP without any script, main
+    frames only, unguessable token, web pages cannot navigate to it. Not offered for tabs an AI has a hand in.
+21. **Suggestions view** (`browser/suggest.rs`): shows history, so `BrowserRef::Suggest` may call `suggest_*` only, and it
+    gets data from the strip, never from a page.
+22. **Form checks** (`browser/forms.rs`): read over CDP in an isolated world; only yes/no leaves the page, never the text.
+    A closing that waits for the user's answer has closed nothing yet (`confirm.rs`).
+23. **Sync** (`sync/`, `core/src/sync_data.rs`, `browser/sync.rs`, `docs/SYNC.md`): the only listener on the network. No
+    socket before a device is paired or a code is shown, never in the MCP edition. Everything before the Noise handshake
+    has succeeded is hostile: bounded sizes, time and number of connections, no panics, nothing revealed. A paired
+    device is trusted with the synced data only: each record is validated on arrival (http(s) addresses for bookmarks,
+    tabs and sent pages, known settings with known values), so it can never plant `ferrite://`, `file:` or
+    `javascript:` addresses or change settings outside the shared list (AI control, updates, passwords, extensions).
+    Private and AI windows and open tabs of own-login workspaces are left out. `sync_*` answers only Ferrite's own pages; keys never leave Rust.
+24. **Translations** (`core/src/i18n.rs`, `resources/i18n/`): the catalog is compiled in. Values are filled in after
+    translating and are still untrusted: `textContent` as before. HTML pages are translated as escaped text.
+
 ## Known weak spots to verify (not fixed)
 - `fresh` accepts `about:blank` (`scheme.rs:60`): a web page can `w = open('about:blank'); w.location = 'ferrite://settings'`
   (opener may navigate its blank popup). Test it; if it loads, tighten (only truly empty URL and no opener).
@@ -149,7 +178,8 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
 13. Are new dependencies necessary, pinned, licence-compatible, and clean in `cargo audit`/`cargo deny`?
 14. Does new `unsafe` have a SAFETY comment stating who guarantees validity and thread?
 15. Is there a test (unit for pure logic in `core`, abuse test below for guard changes)?
-16. MCP: does a new tool go through `parse_call` (validated args) and `mcp::check`, return page text only inside
+16. Does anything a paired device, an extension or an article can influence go through the checks of invariants 18-23?
+17. MCP: does a new tool go through `parse_call` (validated args) and `mcp::check`, return page text only inside
     `wrap_untrusted`, and avoid anything that reaches `ferrite://`, the API, downloads or Proton Pass? Does
     anything new that creates tabs/windows from an AI tab keep the AI/Own marking (or none)? Does a new
     DevTools call use `cdp::request` (never a raw id)?
@@ -212,3 +242,12 @@ unknown-git = "deny"
     `chrome.debugger.attach` on an open `ferrite://` tab and `chrome.scripting.executeScript` on one. All must fail, and
     no `ferrite://` page may open. A popup's `window.open('file:///etc/hostname')` must do nothing. In the Extensions
     window, a link to a `ferrite://` page must not open anything, and the new-window and DevTools shortcuts must do nothing.
+15. Reader: from a web page `location=`, `window.open`, an `<iframe>` and `fetch` of a `ferrite-reader://article/<token>` that
+    is open in another tab: nothing loads. A page whose article contains `<script>`, `onerror=`, `<iframe>`, `<form>`,
+    `javascript:` links and SVG: none of it survives in the reader view, and `fetch('ferrite://app/api/state')` from its
+    console is refused.
+16. Sync: with a paired device, `curl http://<host>:47653/`, random bytes, a connection that says nothing and 100 of them at
+    once: the browser stays responsive and drops them. A used or expired code is refused. From a web page `sync_state`
+    and `sync_pair_start` are blocked. Nothing listens before the first pairing (`ss -ltnup | grep 47653`) or in Ferrite-mcp.
+17. Workspaces: log in to a site in one with own logins: the site is logged out in the others and in private windows.
+    Delete the workspace: its cookies are gone from the profile.

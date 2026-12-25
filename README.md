@@ -26,6 +26,14 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
 - Proton Pass logins can be filled, saved after you sign in, and 2FA codes
   fetched, through Proton's `pass-cli` (Settings > Passwords).
 - Chrome extensions from the Chrome Web Store, in standard Ferrite (see Extensions below).
+- Workspaces (sets of tabs, optionally with their own logins) and tab groups, kept over restarts (see
+  Workspaces and tab groups below).
+- Sync of bookmarks, history, open tabs and some settings with Ferrite for Android and other computers on
+  the home network, and sending pages between devices (see Sync below).
+- Reader view, spell checking, zoom remembered per site, and an address bar suggestion list that lies over
+  the page.
+- Languages: English and Swedish (Settings > Appearance > Language).
+- Closing a window or quitting asks before typed text is lost, and tabs with typed text are not put to sleep.
 - Bookmarks and history can be imported from Chrome, Chromium, Brave, Edge, Vivaldi
   and Firefox profiles (Settings > Import). Passwords are not imported.
 - Ad and tracker blocking uses EasyList, EasyPrivacy and uBlock Origin's lists
@@ -104,30 +112,74 @@ Without the config file there is no button, menu item or shortcut.
 ## Extensions
 
 Standard Ferrite runs Chrome extensions from the Chrome Web Store, with Chromium's own install and
-permission dialogs. This is the first version; its limits are listed in [docs/STATUS.md](docs/STATUS.md).
+permission dialogs. The limits are listed in [docs/STATUS.md](docs/STATUS.md).
 
 - **Install**: open the [Chrome Web Store](https://chromewebstore.google.com/category/extensions) in an
   ordinary tab and click "Add to Chrome". Installs last after a restart and update
   themselves (an extension that is running gets the new version at the next start).
 - **Toolbar**: a puzzle-piece button appears when at least one extension is installed. It lists the
-  extensions; choosing one opens its popup over the page. The menu also has "Manage extensions" and
+  extensions, with their icons and badges where they have them; choosing one opens its popup over the page.
+  An extension without a popup gets the click instead. The menu also has "Manage extensions" and
   "Chrome Web Store".
+- **Page menu**: the extensions' entries appear in the page's right-click menu.
 - **Popup**: closes with Esc, a click elsewhere, or when the window changes size. At most 800 x 600.
 - **Manage**: the main menu item "Extensions" (or typing `chrome://extensions`) opens a small window with
   Chromium's extension page. Extensions are turned off, removed and given site access there. Links and
   options pages open as tabs.
-- **Where**: normal windows of the standard edition only. Not in private windows, AI windows, Ferrite-mcp
-  or Android. `--disable-extensions` starts Ferrite without them.
+- **Where**: normal windows of the standard edition only. Not in private windows, AI windows, workspaces
+  with their own logins, Ferrite-mcp or Android. `--disable-extensions` starts Ferrite without them.
 - **Access**: an extension with access to all sites can read and change every page in normal windows, as
   in Chrome, including pages an AI works in. Decide at install. Extension pages cannot reach `ferrite://`
   pages or the JSON API.
 - **AI**: an AI cannot install extensions, because AI-controlled tabs may not open the Chrome Web Store.
-- **Earlier versions** could install from the Web Store too, but showed no list and had no way to turn off
-  or remove an extension. Open "Extensions" once after updating to 0.7.0 and check the list.
+- **Earlier versions** (0.6.1 and older) could install from the Web Store too, but showed no list and had no
+  way to turn off or remove an extension. Open "Extensions" once after updating and check the list.
+- **Tested**: Dark Reader, uBlock Origin Lite, SponsorBlock, Bitwarden and Proton Pass (start, popup,
+  menus). Signing in and filling with Bitwarden or Proton Pass is not tested.
 
-Not supported yet: a toolbar badge or icon (names only in the menu), choosing an extension without a popup
-does nothing, extension items are not in the page's right-click menu, no side panels. Keyboard shortcuts of
-extensions and Wayland are not tested.
+Not supported yet: side panels, `captureVisibleTab`. Keyboard shortcuts of extensions and Wayland are not
+tested.
+
+## Workspaces and tab groups
+
+A workspace is a set of tabs with its own name and colour, for example Work, School or Private. A window
+shows the tabs of one workspace at a time; Ctrl+Alt+1 to Ctrl+Alt+9 switch to the first nine.
+
+- A workspace can have **its own logins**: its own cookies and storage, so two accounts on one site can be
+  open at once. Its tabs have no extensions.
+- Moving a tab into or out of such a workspace reloads it and loses its back and forward history.
+- Tab groups have a name and a colour and can be collapsed.
+- Workspaces and groups are kept in `workspaces.json` in the profile. Standard edition, normal windows only.
+
+## Sync
+
+Bookmarks, history (the last 90 days, at most 5000 entries), open tabs and some settings follow you between
+Ferrite on computers and Ferrite for Android, and a page can be sent to another device. Settings > Sync.
+
+- **Pairing**: "Add a device" shows a QR code and its text. On the other device, scan the code or paste the
+  text. The code is valid for 5 minutes and for one device.
+- **No account, no server**: devices connect directly over the home network. The traffic between them is
+  encrypted, and the keys stay on the devices.
+- **Off until a device is paired.** On a computer, TCP and UDP port 47653 must be allowed through the
+  firewall.
+- Private and AI windows never sync. History from workspaces with their own logins syncs; their open tabs
+  do not. Clearing or deleting history on one device removes it on the others.
+- The profile database (`ferrite.sqlite`) is upgraded to version 2. An older Ferrite cannot read it
+  afterwards.
+- Design and protocol: [docs/SYNC.md](docs/SYNC.md).
+
+## Reader view, spelling, zoom and languages
+
+- **Reader view** (F9, Ctrl+Alt+R, the address bar button or the menu) shows the article of a page that
+  looks like one. Not in Ferrite-mcp.
+- **Spell checking** is on in Settings > Languages, for the languages you choose. The checking happens on
+  this computer. Each dictionary is downloaded from Google's servers (redirector.gvt1.com) the first time
+  its language is turned on.
+- **Zoom** is remembered per site and shown in the address bar. Settings > Appearance has the default zoom,
+  which applies after a restart.
+- **Languages**: Settings > Appearance > Language, system, English or Swedish, from the next start. Chromium's
+  menus and dialogs follow it, and websites get the matching language preference. Text for AI clients and
+  the log stays in English.
 
 ## Controlling Ferrite from an AI (MCP)
 
@@ -198,12 +250,14 @@ released as `ferrite-mcp-v<version>`). It is meant to be used only by AI clients
   update channel, so it installs and runs next to Ferrite. It is not registered as a web browser.
 - The limits above still hold: no `ferrite://` pages, private windows, downloads, permission prompts or
   Proton Pass for the AI.
+- No extensions, reader view, sync, workspaces or tab groups.
 
 ## Android
 
 [android/](android/README.md) is Ferrite for Android: a browser on Android System WebView with the
 same ad blocking (adblock-rust, EasyList/EasyPrivacy, uBlock Origin scriptlets), tabs, bookmarks, history
-and downloads. One APK, no Proton Pass, no extensions. CI: `.github/workflows/ferrite-android.yml`.
+and downloads. Sync with the computer, sending pages, video zoom, background play, picture-in-picture
+and Swedish are in it too. One APK, no Proton Pass, no extensions. CI: `.github/workflows/ferrite-android.yml`.
 
 ## Lodestone alpha
 
@@ -317,11 +371,12 @@ On Linux and Windows, `Ctrl` is the modifier. On macOS, `Cmd` is used.
 | Back / forward | `Alt+Left` / `Alt+Right` |
 | Home | `Alt+Home` |
 | Reload | `Ctrl+R`, `F5` |
-| Hard reload | `Ctrl+Shift+R`, `Shift+F5` |
+| Hard reload | `Ctrl+Shift+R`, `Shift+F5`, `Ctrl+F5` |
 | Next tab | `Ctrl+Tab`, `Ctrl+PgDn` |
 | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PgUp` |
 | Select tab 1-8 | `Ctrl+1` ... `Ctrl+8` |
 | Last tab | `Ctrl+9` |
+| Switch workspace 1-9 | `Ctrl+Alt+1` ... `Ctrl+Alt+9` |
 | Find in page | `Ctrl+F` |
 | Next / previous match | `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` |
 | Close find bar | `Esc` |
@@ -331,8 +386,9 @@ On Linux and Windows, `Ctrl` is the modifier. On macOS, `Cmd` is used.
 | Downloads | `Ctrl+J` |
 | History | `Ctrl+H` |
 | Zoom in / out / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
-| Fullscreen | `F11` |
-| Developer tools | `F12`, `Ctrl+Shift+I` |
+| Reader view | `F9`, `Ctrl+Alt+R` |
+| Fullscreen | `F11` (`Esc` leaves a page's full screen) |
+| Developer tools | `F12`, `Ctrl+Shift+I`, `Ctrl+Shift+J` |
 | View source | `Ctrl+U` |
 | Print | `Ctrl+P` |
 | Ask the agent (panel, only on LFS systems with `agent.toml`) | `Ctrl+Shift+A` |
@@ -376,6 +432,8 @@ Each profile has its own directory. The default data directory is
     ferrite.sqlite    history, bookmarks, site permissions, downloads list
     settings.json     browser settings
     session.json      open windows and tabs, written continuously
+    workspaces.json   workspaces and tab groups
+    sync/             sync: device keys, paired devices, replica (see docs/SYNC.md)
 ```
 
 - Private windows keep history, downloads and permissions in an in-memory
@@ -389,7 +447,7 @@ Each profile has its own directory. The default data directory is
 ## Project layout
 
 ```
-Cargo.toml            workspace (members: core, app, mcp)
+Cargo.toml            workspace (members: core, app, mcp, sync)
 core/                 ferrite-core: pure Rust, no CEF
   src/db.rs           SQLite access (rusqlite, bundled)
   src/history.rs, bookmarks.rs, permissions.rs, downloads.rs
@@ -412,6 +470,9 @@ mcp/                  ferrite-mcp: MCP bridge binary (stdio) and the protocol/po
                       browser shares (JSON-RPC, tool catalogue, URL and tab policy)
 ui/                   browser UI: chrome.html/css/js, settings, history,
                       bookmarks, downloads, newtab, about pages
+sync/                 ferrite-sync: pairing, encryption, replica and protocol between devices;
+                      no CEF, no SQLite (see docs/SYNC.md)
+resources/            adblock/ (uBO scriptlets), media/ (video zoom), i18n/ (sv.json, Swedish texts)
 scripts/              setup-cef.sh, run.sh, bundle.sh
 lodestone-alpha/      the separate Lodestone alpha download (build, launcher, smoke test)
 docs/                 ARCHITECTURE.md, STATUS.md, ENGINE_UPDATES.md, NOTES-plume.md
@@ -421,7 +482,7 @@ docs/                 ARCHITECTURE.md, STATUS.md, ENGINE_UPDATES.md, NOTES-plume
 
 ```sh
 export CEF_PATH=$HOME/.local/share/cef
-cargo test                       # 41 tests: 40 in core, 1 navigation-guard test in app
+cargo test --workspace           # unit and integration tests
 cargo fmt --all                  # format
 cargo clippy --all-targets       # lint (clean at the time of writing)
 FERRITE_UI_DIR=$PWD/ui scripts/run.sh   # edit ui/ and reload without rebuilding

@@ -69,6 +69,10 @@ The engine is the workspace crate `sync/` (`ferrite-sync`); the design and proto
 - Shared settings on Android: search engine, homepage, ad blocking and its site exceptions. The other shared
   settings do not exist here and are passed on untouched.
 - Clearing the browsing history here also removes those entries from the other devices (it is synced data).
+- A page received in the background opens as a background tab, loaded when first shown. A dismissed
+  notification loses that page. At most 50 pages wait (`MAX_PENDING` in `SyncManager.kt`).
+- Not tested yet: scanning the QR code with a phone camera, pairing on a real home network, and background
+  receive on a real phone. The CI emulator pairs with a test computer over the real protocol.
 - Permissions: the camera is asked for only when scanning. No local network permission is needed with
   targetSdk 35; a move to targetSdk 37 needs `ACCESS_LOCAL_NETWORK` to be declared and asked for.
   No Wi-Fi multicast lock is taken: the phone broadcasts and the computer answers it directly.

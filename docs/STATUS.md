@@ -1,7 +1,7 @@
 # Status
 
 Ferrite is an early-stage browser. This page lists what has been checked, what
-has not, and what is missing. It was last updated for the Chromium 158 build
+has not, and what is missing. It was last updated for 0.9.0, on the Chromium 158 build
 (CEF 158.0.7, `cef` 158.0.0, see `docs/ENGINE_UPDATES.md`).
 
 Test environment for the "verified" list: Ubuntu 24.04 container, Xvfb with
@@ -17,7 +17,9 @@ Network traffic went through an HTTPS-intercepting proxy.
 scriptlet timing, plus background play (video keeps playing with the media notification when the
 activity is stopped, pauses when the setting is off) and picture-in-picture layout (`MediaPlaybackTest`).
 Not verified: real-world sites (YouTube ads), real devices, ABIs other than x86_64 at runtime,
-low-memory phones. No Proton Pass, no extensions.
+low-memory phones, pairing on a real home network, scanning the QR code with a phone camera, the
+background receive job on a real phone. In CI the emulator pairs with a test computer over the real sync
+protocol and gets a bookmark and a page. No Proton Pass, no extensions.
 
 ## Ad and tracker blocking
 
@@ -441,24 +443,57 @@ phone.
   page shows. A login with several TOTP fields gets the field named `totp`,
   else the first by name.
 
-### Chrome extensions (0.7.0, unreleased)
+### Chrome extensions
 
 - Dark Reader from the Chrome Web Store, in the real browser (X11, Xvfb): install with Chromium's permission
   dialog, on and off, options page, removal. The install lasted after a restart. An older Dark Reader was
   replaced by the current version: at once when `chrome://extensions` was asked to update, and with
   the timed check it was downloaded and in use after the next start.
 - Installed and run: uBlock Origin Lite, SponsorBlock, Bitwarden and Proton Pass. Their popups open and show
-  the right content. Signing in and autofill were not tested.
+  the right content. Signing in and autofill were not tested (needs an account). Memory use is not measured.
 - Own test extensions: messages, the active tab, blocking rules, and attempts to reach `ferrite://` pages
   and the JSON API (abuse test 14 in `.claude/skills/ferrite-security/SKILL.md`).
 - Not tested: Wayland, keyboard shortcuts of extensions.
 
-### Sync (desktop)
+### Sync (desktop and Android)
 
-- Two instances on one machine, over loopback: pairing with the text code (the QR in a screenshot decodes to the same
+- Desktop: two instances on one machine, over loopback (37 checks): pairing with the text code (the QR in a screenshot decodes to the same
   text), bookmarks, history, tabs, settings, sending a page, both tab and page menus, private and own-login tabs
   left out, collections off and on, restart, forget, quit under 0.5 s with a connected peer. Design: `docs/SYNC.md`.
-- Not verified: two machines on a real network, discovery, scanning the QR with a phone.
+- Android: in CI (`ferrite-android.yml`) an emulator pairs with a test computer over the real protocol and
+  gets a bookmark and a page.
+- Not verified: two machines on a real network, discovery, scanning the QR with a phone camera, the
+  background receive job.
+
+### Workspaces and tab groups
+
+- In the real browser (X11, Xvfb): making, renaming, switching and deleting workspaces, moving tabs between them,
+  groups (make, collapse, move, close), all of it back after a restart; a workspace with its own logins has
+  other cookies than the rest, also after a restart, and its cookies are gone from disk after it is deleted.
+- Not verified: the choices in the native group and workspace menus were called through the same commands, not clicked.
+
+### No lost forms
+
+- In the real browser: closing a window, quitting and Alt+F4 ask when a page has typed text or its own leave
+  question, and keep everything when the answer is no. With tab sleeping at one minute, tabs with typed text (also in
+  frames of the same and of another site), changed lists, an editor or playing audio stayed awake; clean tabs slept.
+
+### Reader view, spell checking, zoom and suggestions
+
+- In the real browser: an article in reader view, its looks, back and forward, a hostile article (scripts, handlers,
+  forms and frames are gone, and the JSON API refuses it), and web pages cannot open a reader address.
+- Misspelled words get suggestions in the page menu, languages can be changed. Zoom follows the site over tabs and
+  restarts and is not kept from private windows. The suggestion list covers the page without moving it, by keyboard and mouse.
+
+### Languages
+
+- Desktop, in the real browser: system language Swedish, and Swedish and English chosen in Settings; menus, Ferrite's
+  pages, Chromium's own menus and the language websites see. A test fails if a text has no translation.
+- Android: only that every text has a translation and that the APK holds both languages; not looked at on a phone.
+
+## Not verified
+
+- YouTube video: www.youtube.com redirected to Google's "unusual traffic" page
 
 ## Not verified
 
@@ -485,13 +520,17 @@ phone.
   sites with iframes, shadow DOM, consent walls and heavy single-page apps; Wayland.
 
 - Agent panel: a real model behind goose (goose 1.62.0 ran with a scripted model), Wayland, screen readers.
+- Sync: two real machines, discovery on a real network, scanning the QR with a phone camera, the Android
+  background job.
+- Extensions: signing in and filling with Bitwarden and Proton Pass; memory use.
+- Spell checking: the click on "Add to dictionary".
+- Wayland, screen readers and a real AI model are not verified for any feature of 0.9.0.
 
 ## Known limitations
 
 ### Agent panel
 
 - Page reading covers the main frame only, and no images. Long pages are cut.
-- The interface is in English only.
 - Only http(s) and file pages can be shared.
 - A DNS lookup of a host name in `[goose] host` has no time limit.
 - Agent control: screenshots cannot be redacted, unlike text. If goose's service has `HTTP_PROXY` set
@@ -569,31 +608,58 @@ phone.
 
 ### Chrome extensions
 
-- An extension without a popup does nothing when chosen (`chrome.action.onClicked` is not sent).
-- Extension items are not in the page's right-click menu.
-- An extension that asks for the active tab while its popup is closed gets no answer.
-- `chrome.tabs.create` from the background fails with "No current window", so a welcome page may not open.
-- An extension with only the `activeTab` permission does not get access to the page.
-- No side panels. No badge or icon in the toolbar: names only. Tab lists show only the active tab.
+- Code an extension injects through `activeTab` cannot message the extension.
+- Sleeping tabs are not listed to extensions.
+- No side panels. `captureVisibleTab` is missing.
+- Extension pages opened in tabs miss some of the added functions.
+- uBlock Origin Lite's count is not shown.
+- Menu entries created at a worker's top level, outside `onInstalled`, can be missing after a late start.
+- The extension's `chrome.*` functions are replaced shortly after its worker starts.
+- Own-login workspaces have no extensions.
+
+### Sync
+
+- Not tried between two real machines (see Not verified).
+- Off until a device is paired. Port 47653 (TCP and UDP) must be allowed on the computer's firewall; another
+  port is used when it is taken.
+- Clearing or deleting history here removes it on the other devices. Own-login workspaces: their history
+  syncs, their open tabs do not.
+- The profile database is upgraded to version 2. An older Ferrite cannot read it afterwards.
+- Android background receive is optional, about every 15 minutes on Wi-Fi, and shows notifications. A
+  received page is a background tab, loaded when first shown. A dismissed notification loses that page. At
+  most 50 pages wait.
+
+### No lost forms
+
+- Not seen: frames nested in another site's frame, closed shadow roots, custom-drawn editors, Web Audio.
+- Text in contenteditable editors keeps the tab awake, but is not asked about at close.
+- Private and AI windows do not ask when they are closed, and neither does Ferrite-mcp.
+
+### Reader view, spell checking and zoom
+
+- Reader view blocks local-network images unless the article itself is local. Not in the MCP edition.
+- Spell checking downloads each dictionary from Google (redirector.gvt1.com) when its language is turned on.
+- The default zoom applies after a restart.
+
+### Languages
+
+- Not translated: licences and the log. Text for AI clients (MCP tools and their errors) stays English.
+- Android follows the phone's language; Android 13 and later can set it per app.
 
 ### Not implemented
 
 - A built-in password manager. Ferrite fills from and saves to Proton Pass
-  only; there is no update/change-password flow yet.
-- Chrome extensions beyond the limits listed under "Chrome extensions" above.
-- Spell-check UI.
-- Reader mode.
-- Per-site zoom memory (Chromium may keep it).
+  only.
 - Automatic download and installation of updates (only the check exists).
-- Overlay suggestions dropdown: the dropdown pushes the page down instead of
-  overlaying it.
 - Download shelf.
 
 ### Behaviour
 
-- `beforeunload` is skipped when a whole window closes or a tab is put to
-  sleep. Unsaved form input in such tabs can be lost. Closing a single tab does
-  run `beforeunload`.
+- On close or quit, a page's `beforeunload` handler runs even if the user then cancels.
+- Tabs with typed text or an unsent form are not put to sleep.
+- A tab whose page has a `beforeunload` handler is not put to sleep.
+- Closing a single tab asks only when the page itself does, as in other browsers. Closing a window, a workspace or the
+  browser also asks about longer typed text or several filled-in fields, but not about search and login fields.
 - Chromium writes harmless D-Bus errors to stderr in containers.
 
 ### Platforms
@@ -642,10 +708,9 @@ In priority order:
 1. Procedural and generic cosmetic filtering.
 2. Password manager on the OS secret store (Secret Service through `keyring`).
    No homemade cryptography.
-3. Overlay suggestions dropdown (CEF overlay view) and a download shelf.
+3. A download shelf.
 4. Document a proprietary-codec CEF build option.
 5. Packaging: `.deb` or AppImage, desktop file, and registration as the default
    browser through xdg.
 6. macOS and Windows ports.
-7. Per-site settings UI (zoom, JavaScript, cookies).
-8. `beforeunload` handling when a window closes or a tab sleeps.
+7. Per-site settings UI (JavaScript, cookies).

@@ -3,7 +3,8 @@
 Bookmarks, history, open tabs and some settings follow the user between Ferrite on computers and
 Ferrite for Android, and a page can be sent to another device. There is no account and no server:
 devices talk directly to each other on the home network. Off until the first device is paired.
-Not in Ferrite-mcp, and private and AI windows are never part of it.
+History from workspaces with their own logins is synced; their open tabs are not. Not in Ferrite-mcp, and
+private and AI windows are never part of it.
 
 The engine is the crate `sync/` (`ferrite-sync`), used by the desktop (`core/`, `app/`) and by
 Android (`android/rust`, over JNI). It knows nothing about SQLite, CEF or Android.
@@ -16,7 +17,7 @@ Android (`android/rust`, over JNI). It knows nothing about SQLite, CEF or Androi
   `ferrite-sync:1?k=<public key>&s=<secret>&a=<ip:port,...>&n=<name>`. The secret is 32 random
   bytes, valid 5 minutes, for one device, and void after 5 failed attempts. The other device connects with
   `Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s`: it knows the computer's key from the code, and the secret proves
-  that it saw the code. Both then store each other's key.
+  that it saw the code. Both then store each other's key. The name a device shows is the computer's host name, or the phone's model.
 - **Every later connection**: `Noise_IK_25519_ChaChaPoly_BLAKE2s`. The computer refuses keys it has not paired
   with, before anything is sent. Prologue: `ferrite-sync/1`.
 - Nothing is readable on the network, and there is no third party. On the devices themselves the data is
@@ -31,7 +32,7 @@ Android (`android/rust`, over JNI). It knows nothing about SQLite, CEF or Androi
 
 ## Finding each other
 
-TCP and UDP port 47653 on the computer (another port if it is taken). The phone first tries the addresses it
+TCP and UDP port 47653 on the computer (another port if it is taken). The computer's firewall must let both through. The phone first tries the addresses it
 knows. If none answers it broadcasts a UDP query: `FSQ1`, a 16-byte nonce and
 `BLAKE2s(key = pair key, nonce)`. A computer that has a pair key that fits answers with `FSA1`, the nonce,
 its TCP port and `BLAKE2s(pair key, nonce | port)`. The pair key is derived from the pairing's handshake hash, so
@@ -54,6 +55,9 @@ The greater `(t, d)` wins, for the whole record. Merging is therefore commutativ
 Shared settings: `search_engine`, `custom_search_url`, `homepage`, `adblock_enabled`,
 `adblock_exceptions`, `send_do_not_track`, `theme`, `color_theme`. A device ignores what it does not know, but
 keeps and passes it on. The user chooses per device which collections take part (not `sent`).
+
+Open tabs of workspaces with their own logins are left out; their history is synced. Clearing or deleting
+history on one device removes those entries on the others.
 
 **Replica.** Each device keeps all records in `sync/replica.json` with a random `epoch` and gives each record it
 stores a growing local `seq` (at least the time in milliseconds, so that a replica restored from a backup does
@@ -114,6 +118,9 @@ thread does).
   Deleting visits therefore lowers the count by the number removed.
 - The instance id the host reports is the database's random id plus the file's inode, so that a copy put back from a
   backup also counts as another database.
+- The profile database (`ferrite.sqlite`) is upgraded to version 2 (`user_version`). An older Ferrite cannot
+  read it afterwards. The files are in `<profile>/sync/`: `identity.json`, `replica.json` and, before the
+  first sync, `bookmarks-before-sync.json`.
 - Debug builds only: `FERRITE_SYNC_LOOPBACK=1` allows pairing over loopback and `FERRITE_SYNC_PORT` picks the port,
   for two instances on one machine.
 
@@ -128,4 +135,5 @@ After the handshake: messages of a 4-byte length and Noise frames, each message 
 
 The phone connects, computers listen (IPv4). Two computers pair by pasting the code; then the one that pasted connects.
 When Ferrite for Android is not in use it connects about every 15 minutes on Wi-Fi if the user has turned on
-"Receive pages in the background", and shows received pages as a notification.
+"Receive pages in the background", and shows received pages as a notification. A received page is a background tab, loaded when it is first
+shown; a dismissed notification loses that page. At most 50 pages wait (`MAX_PENDING`).

@@ -58,6 +58,8 @@ the trait: it is the method list you may override (defaults exist for the rest).
   shared id counter, one observer per browser, replies routed by id with a timeout and failed when the browser
   closes. Never call `send_dev_tools_message` or add an observer yourself. A reply closure runs inside CEF's
   observer callback: no panics, no `with_state`, hop with `later` (or send on a channel).
+  Send nothing there that Chromium itself answers (`Target.*`): it answers at once, and logs
+  `observer_list.h ... Check failed` because it is still telling its observers. Post it (`post_local`).
 - Plain `std` threads (the MCP server in `browser/mcp.rs`, `passwords.rs` CLI calls) never touch CEF objects or
   `State`; they post a closure with `post_ui` and wait on a channel with a timeout. The UI thread never waits for them.
 
