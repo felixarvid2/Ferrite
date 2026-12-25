@@ -1,0 +1,9 @@
+/* The address bar's suggestions, over the page. assets.rs puts chrome.css
+   (colours and rows) in front of this. The height is fixed by suggest.rs:
+   34px a row, 4px above and below, 1px border. */
+html, body { height: 100%; }
+body { background: var(--bar); }
+#list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 4px 0;
+  border: 1px solid color-mix(in srgb, var(--ink-3) 55%, var(--bar)); }
+.sg { flex: none; padding: 0 10px; margin: 0 4px; white-space: nowrap; }
+.sg .k circle { fill: none; stroke: currentColor; }

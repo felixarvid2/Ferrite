@@ -1,9 +1,9 @@
 "use strict";
 function tick() {
   const d = new Date(), h = d.getHours();
-  clock.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  greet.textContent = (h < 5 ? "Good night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + " · " +
-    d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  clock.textContent = d.toLocaleTimeString(DATES, { hour: "2-digit", minute: "2-digit" });
+  greet.textContent = (h < 5 ? t("Good night") : h < 12 ? t("Good morning") : h < 18 ? t("Good afternoon") : t("Good evening")) + " · " +
+    d.toLocaleDateString(DATES, { weekday: "long", month: "long", day: "numeric" });
 }
 tick(); setInterval(tick, 10000);
 document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); const v = q.value.trim(); if (v) api("open_url", { url: v }); });
@@ -11,16 +11,17 @@ document.getElementById("f").addEventListener("submit", e => { e.preventDefault(
 api("settings_get").then(r => {
   const id = r.settings.search_engine;
   const e = r.engines.find(x => x.id === id);
-  const name = id === "custom" ? "your search engine" : e && e.name;
-  if (name) q.placeholder = `Search ${name} or type an address`;
+  const name = e && e.name;
+  if (id === "custom") q.placeholder = t("Search your search engine or type an address");
+  else if (name) q.placeholder = t("Search {name} or type an address", { name });
 }).catch(() => {});
 api("top_sites").then(r => {
   priv.hidden = !r.private;
   if (r.private) {
     document.documentElement.dataset.private = "";
-    document.title = "New Private Tab";
-    badge.hidden = false; badge.replaceChildren(icon("eye"), "Private browsing");
-    privh.replaceChildren(icon("shield"), "You are browsing privately");
+    document.title = t("New Private Tab");
+    badge.hidden = false; badge.replaceChildren(icon("eye"), t("Private browsing"));
+    privh.replaceChildren(icon("shield"), t("You are browsing privately"));
   }
   const seen = new Set(), tiles = document.getElementById("tiles");
   for (const s of [...r.bookmarks.filter(b => b.url), ...r.sites]) {

@@ -5,6 +5,22 @@ Chromium 158.0.8127.108).
 <!-- security-update -->
 <!-- /security-update -->
 
+New in 0.9.0 (0.7.0 and 0.8.0 were not released):
+
+- Tabs with typed text, an unsent form, a page's own leave question or playing media are not put to sleep. Closing a
+  window does not ask in this edition.
+- Zoom per site, shown in the address bar; the default zoom is in Settings > Appearance (applies after a
+  restart).
+- Spell checking in the languages you choose (Settings > Languages). Each dictionary is downloaded from
+  Google when its language is turned on.
+- The address bar's suggestion list lies over the page instead of pushing it down.
+- Swedish: Settings > Appearance > Language. Text for AI clients (MCP tools and their errors) and the log
+  stays in English.
+- Fixes: a snapshot never contains the value of a password field, and a tab opened by a page
+  that an AI controls can no longer download files.
+
+Not in this edition: extensions, reader view, sync, workspaces and tab groups.
+
 New in 0.6.0: a fullscreen video can be zoomed with Ctrl + mouse wheel or a
 touchpad pinch; the zoom is kept for the site.
 

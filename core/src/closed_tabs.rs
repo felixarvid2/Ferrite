@@ -12,6 +12,9 @@ pub struct ClosedTab {
     pub title: String,
     pub pinned: bool,
     pub index: usize,
+    /// The workspace and tab group it was in.
+    pub workspace: u32,
+    pub group: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +36,11 @@ impl ClosedTabs {
 
     pub fn pop(&mut self) -> Option<ClosedTab> {
         self.stack.pop_back()
+    }
+
+    /// Forget the tabs of a deleted workspace.
+    pub fn forget_workspace(&mut self, workspace: u32) {
+        self.stack.retain(|t| t.workspace != workspace);
     }
 
     pub fn len(&self) -> usize {
@@ -59,6 +67,8 @@ mod tests {
             title: String::new(),
             pinned: false,
             index: i,
+            workspace: 1,
+            group: None,
         }
     }
 

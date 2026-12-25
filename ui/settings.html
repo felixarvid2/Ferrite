@@ -6,6 +6,7 @@
 <title>Settings</title>
 <link rel="icon" href="ferrite://app/icon.svg">
 <link rel="stylesheet" href="ferrite://app/common.css">
+<script src="ferrite://app/i18n.js"></script>
 <script src="ferrite://app/common.js"></script>
 </head>
 <body>
@@ -15,11 +16,14 @@
   <div class="page-head"><div><h1>Settings</h1><p class="lede">Changes are saved automatically.</p></div></div>
   <h2>Appearance</h2>
   <div class="card">
+    <div class="row"><div class="grow"><div>Language</div><div class="desc">Takes effect the next time Ferrite starts.</div></div><select data-key="language" id="language" aria-label="Language"></select></div>
     <div class="row"><div class="grow"><div>Theme</div><div class="desc">Dark, light, or follow your system.</div></div><select data-key="theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">System</option></select></div>
     <div class="row" id="color-row" hidden><div class="grow"><div>Colour</div><div class="desc">Accent and tint of tabs, toolbar and these pages.</div></div><div class="swatches" id="colors" role="radiogroup" aria-label="Colour"></div></div>
     <div class="row"><div class="grow"><div>Show bookmarks bar</div><div class="desc">Keep your favourite sites one click away under the address bar.</div></div><input type="checkbox" class="switch" data-key="show_bookmarks_bar"></div>
     <div class="row"><div class="grow"><div>Use system title bar</div><div class="desc">Show the desktop's title bar instead of placing tabs in the window frame. Applies to new windows.</div></div><input type="checkbox" class="switch" data-key="system_titlebar"></div>
+    <div class="row"><div class="grow"><div>Default zoom</div><div class="desc">For sites you have not zoomed yourself. Takes effect the next time Ferrite starts.</div></div><select data-key="default_zoom_percent" data-number aria-label="Default zoom"><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></div>
     <div class="row"><div class="grow"><div>Vertical tabs</div><div class="desc">Show tabs in a sidebar on the left instead of above the address bar. Applies to new windows.</div></div><input type="checkbox" class="switch" data-key="vertical_tabs"></div>
+    <div id="zoom-sites"></div>
   </div>
   <h2>On startup</h2>
   <div class="card">
@@ -31,6 +35,11 @@
   <div class="card">
     <div class="row"><div class="grow"><div>Search engine</div><div class="desc">Used when you type a search in the address bar.</div></div><select data-key="search_engine" id="engines"></select></div>
     <div class="row"><div class="grow"><div>Custom search URL</div><div class="desc">Use %s where the query goes. Only used when the engine is Custom.</div></div><input data-key="custom_search_url" style="width:280px" placeholder="https://example.com/search?q=%s" spellcheck="false"></div>
+  </div>
+  <h2>Languages</h2>
+  <div class="card">
+    <div class="row"><div class="grow"><div>Check spelling</div><div class="desc">Underlines misspelled words where you write. The checking happens on this computer and your text is never sent anywhere. Each dictionary is downloaded from Google&rsquo;s servers (redirector.gvt1.com) the first time its language is chosen.</div></div><input type="checkbox" class="switch" data-key="spellcheck" aria-label="Check spelling"></div>
+    <div class="row" style="flex-wrap:wrap;gap:8px 22px;padding:14px 16px" id="spell-languages" role="group" aria-label="Spell checking languages"></div>
   </div>
   <h2>Downloads</h2>
   <div class="card">
@@ -53,6 +62,38 @@
     <div class="row"><div class="grow"><div>Vault for new logins</div><div class="desc">Needs a refresh first to list your vaults.</div></div><select data-key="proton_pass_vault" id="pass-vault"><option value="">First vault</option></select></div>
     <div id="pass-never"></div>
     <div class="row"><div class="grow"><div id="pass-status">&nbsp;</div><div class="desc">Install pass-cli and run <code>pass-cli login</code> once (needs a Proton Pass plan with CLI access).</div></div><button class="btn sm" id="pass-refresh">Refresh</button></div>
+  </div>
+  <div id="sync-section" hidden>
+  <h2>Sync</h2>
+  <p class="section-desc">Keeps bookmarks, history, open tabs and some settings the same on your devices, over your home network only, with no account and encrypted between them. Off until a device is paired. Deleting history here deletes it on the paired devices too.</p>
+  <div class="card">
+    <div id="sync-devices"></div>
+    <div class="row"><div class="grow"><div>Add a device</div><div class="desc">Shows a code for your phone or another computer.</div></div><button class="btn primary sm" id="sync-add">Add a device</button></div>
+    <div class="row"><div class="grow"><div>Use a code from another computer</div><div class="desc">Paste the code that the other computer shows.</div></div><input id="sync-code-in" style="width:240px" placeholder="ferrite-sync:1?…" aria-label="Pairing code" spellcheck="false" autocomplete="off"><button class="btn sm" id="sync-pair">Pair</button></div>
+    <div class="row" id="sync-message" role="status" hidden></div>
+  </div>
+  <div class="card" id="sync-options" hidden>
+    <div class="row"><div class="grow"><div>Bookmarks</div></div><input type="checkbox" class="switch" data-sync="bookmarks" aria-label="Sync bookmarks"></div>
+    <div class="row"><div class="grow"><div>History</div></div><input type="checkbox" class="switch" data-sync="history" aria-label="Sync history"></div>
+    <div class="row"><div class="grow"><div>Open tabs</div></div><input type="checkbox" class="switch" data-sync="tabs" aria-label="Sync open tabs"></div>
+    <div class="row"><div class="grow"><div>Settings</div><div class="desc">Theme, colour, search engine, home page and blocking.</div></div><input type="checkbox" class="switch" data-sync="settings" aria-label="Sync settings"></div>
+    <div class="row"><div class="grow"><div>Sync now</div><div class="desc">Changes are sent by themselves; use this to try again at once.</div></div><button class="btn sm" id="sync-now">Sync now</button></div>
+  </div>
+  <dialog id="sync-dialog" class="sync-dialog" aria-labelledby="sync-dialog-title">
+    <h3 id="sync-dialog-title">Add a device</h3>
+    <p class="desc">Scan this with Ferrite on your phone, or copy the text and paste it in Ferrite on another computer.</p>
+    <div class="qr"><img id="sync-qr" alt="Pairing code as a QR code" width="264" height="264" hidden></div>
+    <div class="code"><input id="sync-code" readonly aria-label="Pairing code as text" spellcheck="false"><button class="btn sm" id="sync-copy">Copy</button></div>
+    <p class="desc" id="sync-left" role="timer">Preparing…</p>
+    <button class="btn" id="sync-cancel">Cancel</button>
+  </dialog>
+  </div>
+  <div id="agent-section" hidden>
+  <h2>AI agent</h2>
+  <p class="section-desc">The panel that asks your system&rsquo;s AI agent (Ctrl+Shift+A). It controls the browser only in conversations where you turn that on in the panel, and can never use Ferrite&rsquo;s own pages or settings, downloads or Proton Pass.</p>
+  <div class="card">
+    <div class="row"><div class="grow"><div id="approval-label">What it may do without asking</div><div class="desc" id="approval-desc">A web page can contain text that tricks the agent. What it does without asking, nobody checks before it happens: a click, a message, a change to your system. Stop in the panel always works. If the agent itself is set to <code>auto</code> in <code>/etc/ai/agent.toml</code>, it runs system tools without asking whatever you choose here.</div></div><select data-key="agent_approval" aria-labelledby="approval-label" aria-describedby="approval-desc"><option value="ask">Nothing, always ask</option><option value="allow_browser">Open pages, click and type</option><option value="allow_all">Everything, also system tools</option></select></div>
+  </div>
   </div>
   <h2>AI control (MCP)</h2>
   <p class="section-desc">Let an AI client such as Claude Desktop or Claude Code drive Ferrite through the Model Context Protocol. The AI works in its own AI window, an isolated context without your cookies or logins, and in tabs you hand over from the tab menu (&ldquo;Let AI control this tab&rdquo;). It can never open Ferrite&rsquo;s own pages or settings, downloads or Proton Pass. A bar and a badge always show which tabs it controls, and Stop takes control back at once.</p>

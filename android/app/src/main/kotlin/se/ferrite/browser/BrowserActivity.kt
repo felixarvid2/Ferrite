@@ -61,6 +61,10 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import se.ferrite.browser.adblock.AdBlocker
+import se.ferrite.browser.sync.ReceivedPage
+import se.ferrite.browser.sync.RemoteTab
+import se.ferrite.browser.sync.SyncManager
+import se.ferrite.browser.sync.syncErrorText
 
 class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     companion object {
@@ -130,7 +134,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     private val storageLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         val run = pendingDownload
         pendingDownload = null
-        if (ok) run?.invoke() else toast("Storage permission is needed to download files.")
+        if (ok) run?.invoke() else toast(getString(R.string.download_permission_needed))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -179,8 +183,14 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
         restoreSession()
         handleIntent(intent, startup = true)
+        SyncManager.browser = this
         app.checkForUpdate()
         app.refreshLists()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        SyncManager.deliver()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -208,6 +218,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
     override fun onDestroy() {
         AdBlocker.onChange = null
+        if (SyncManager.browser === this) SyncManager.browser = null
         if (MediaService.controls === this) MediaService.controls = null
         // Another instance may already have taken over (a new one is created before this one is gone).
         if (app.onBackground === backgroundHook) app.onBackground = null
@@ -249,6 +260,52 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     fun saveSession() {
         if (tabs.isEmpty()) return
         Session.save(settings, tabs, tabs.indexOf(current).coerceAtLeast(0))
+        publishTabs()
+    }
+
+    private fun publishTabs() {
+        SyncManager.tabsChanged(tabs.filter { it.hasPage }.map { RemoteTab(it.url, it.title) })
+    }
+
+    // --- sync ---
+
+    /** A page another device sent: a background tab, loaded when it is first shown (like a restored one). */
+    fun openReceived(page: ReceivedPage, from: String?) {
+        if (!Urls.isWeb(page.url)) return
+        val tab = Tab(nextTabId++, page.url, page.title)
+        tab.hasPage = true
+        tab.topUrl = page.url
+        tabs.add(tab)
+        updateUi()
+        saveSession()
+        toast(getString(R.string.sync_page_from, from ?: getString(R.string.sync_unknown_device)))
+    }
+
+    /** Sync changed shared settings: blocking takes them into account at once. */
+    fun syncedSettings() {
+        current?.let { if (it.webView != null) DocumentStart.prepare(it, it.topUrl, settings) }
+        updateUi()
+    }
+
+    private fun sendToDevice(tab: Tab) {
+        val devices = SyncManager.targets
+        if (devices.isEmpty()) return
+        val url = tab.url
+        val title = tab.title
+        AlertDialog.Builder(this).setTitle(R.string.sync_send_to_device)
+            .setItems(devices.map { it.second }.toTypedArray()) { _, i ->
+                val (id, name) = devices[i]
+                SyncManager.sendPage(id, url, title) { result ->
+                    val error = result.exceptionOrNull()
+                    toast(
+                        when {
+                            error != null -> getString(syncErrorText(error.message))
+                            SyncManager.devices.any { it.id == id && it.connected } -> getString(R.string.sync_sent_to, name)
+                            else -> getString(R.string.sync_will_send, name)
+                        },
+                    )
+                }
+            }.show()
     }
 
     // --- tabs ---
@@ -367,7 +424,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         wv.webChromeClient = TabChromeClient(this, tab)
         wv.setDownloadListener { url, ua, cd, mime, _ -> download(url, ua, cd, mime) }
         wv.setFindListener { active, count, _ ->
-            findCount.text = if (findInput.text.isEmpty()) "" else "${if (count == 0) 0 else active + 1}/$count"
+            findCount.text = if (findInput.text.isEmpty()) "" else getString(R.string.find_count, if (count == 0) 0 else active + 1, count)
         }
         wv.setOnLongClickListener { onLongPress(wv) }
         setUpMedia(tab, wv)
@@ -398,11 +455,11 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         } ?: return false
         if (!Urls.isWeb(url)) return false
         AlertDialog.Builder(this).setTitle(url.take(100))
-            .setItems(arrayOf("Open in new tab", "Copy link", "Share link")) { _, which ->
+            .setItems(arrayOf(getString(R.string.link_open_new_tab), getString(R.string.link_copy), getString(R.string.link_share))) { _, which ->
                 when (which) {
                     0 -> newTab(url, select = false, opener = current?.id ?: -1).also { load(it, url, show = false) }
                     1 -> (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("link", url))
+                        .setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.clipboard_link_label), url))
                     2 -> share(url)
                 }
             }.show()
@@ -513,16 +570,20 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         val m = pm.menu
         val web = tab != null && Urls.isWeb(tab.url)
         val update = settings.update
-        if (update != null) m.add(0, 100, 0, "Update available: ${update.first}")
-        m.add(0, 1, 1, "Share").isEnabled = web
-        m.add(0, 2, 2, "Find in page").isEnabled = web
-        if (hasPip && tab != null && tab.media.playing && tab.media.video) m.add(0, 9, 2, "Picture-in-picture")
-        m.add(0, 3, 3, "Desktop site").apply { isCheckable = true; isChecked = tab?.desktop == true }
-        m.add(0, 4, 4, if (tab != null && db.isBookmarked(tab.url)) "Remove bookmark" else "Add bookmark").isEnabled = web
-        m.add(0, 5, 5, "Bookmarks")
-        m.add(0, 6, 6, "History")
-        m.add(0, 7, 7, "Downloads")
-        m.add(0, 8, 8, "Settings")
+        if (update != null) m.add(0, 100, 0, getString(R.string.menu_update, update.first))
+        m.add(0, 1, 1, R.string.menu_share).isEnabled = web
+        m.add(0, 2, 2, R.string.menu_find).isEnabled = web
+        if (hasPip && tab != null && tab.media.playing && tab.media.video) m.add(0, 9, 2, R.string.picture_in_picture)
+        m.add(0, 3, 3, R.string.menu_desktop_site).apply { isCheckable = true; isChecked = tab?.desktop == true }
+        m.add(0, 4, 4, if (tab != null && db.isBookmarked(tab.url)) R.string.menu_remove_bookmark else R.string.menu_add_bookmark).isEnabled = web
+        m.add(0, 5, 5, R.string.bookmarks)
+        m.add(0, 6, 6, R.string.history)
+        if (SyncManager.paired) {
+            m.add(0, 10, 1, R.string.sync_send_to_device).isEnabled = web
+            m.add(0, 11, 6, R.string.sync_remote_tabs)
+        }
+        m.add(0, 7, 7, R.string.downloads)
+        m.add(0, 8, 8, R.string.settings)
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 100 -> update?.let { openUrl(it.second) }
@@ -531,13 +592,15 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
                 3 -> tab?.let { toggleDesktop(it) }
                 4 -> tab?.let {
                     val added = db.toggleBookmark(it.url, it.title)
-                    toast(if (added) "Bookmark added" else "Bookmark removed")
+                    toast(getString(if (added) R.string.bookmark_added else R.string.bookmark_removed))
                 }
                 5 -> libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.BOOKMARKS))
                 6 -> libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.HISTORY))
                 7 -> startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
                 8 -> startActivity(Intent(this, SettingsActivity::class.java))
                 9 -> enterPip()
+                10 -> tab?.let { sendToDevice(it) }
+                11 -> libraryLauncher.launch(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.MODE, LibraryActivity.REMOTE))
             }
             true
         }
@@ -550,18 +613,19 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         val m = pm.menu
         val site = Urls.siteKey(tab.url)
         when {
-            !AdBlocker.available -> m.add("Ad blocking is unavailable in this build").isEnabled = false
-            !settings.adblock -> m.add("Ad blocking is off in Settings").isEnabled = false
+            !AdBlocker.available -> m.add(R.string.shield_unavailable).isEnabled = false
+            !settings.adblock -> m.add(R.string.shield_off_in_settings).isEnabled = false
             else -> {
-                m.add("Blocked on this page: ${tab.blocked.get()}").isEnabled = false
-                if (!AdBlocker.ready) m.add("Filter lists are still loading").isEnabled = false
+                val blocked = tab.blocked.get()
+                m.add(resources.getQuantityString(R.plurals.shield_blocked, blocked, blocked)).isEnabled = false
+                if (!AdBlocker.ready) m.add(R.string.shield_lists_loading).isEnabled = false
                 if (site != null) {
                     val excepted = Urls.isException(settings.exceptions, tab.url)
-                    m.add(0, 1, 0, if (excepted) "Turn on blocking on this site" else "Turn off blocking on this site")
+                    m.add(0, 1, 0, if (excepted) R.string.shield_turn_on else R.string.shield_turn_off)
                 }
             }
         }
-        m.add(0, 2, 9, "Ad blocking settings")
+        m.add(0, 2, 9, R.string.shield_settings)
         pm.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> {
@@ -591,7 +655,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     }
 
     private fun share(url: String) {
-        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Share link"))
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), getString(R.string.link_share)))
     }
 
     private fun openFind() {
@@ -619,6 +683,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     fun tabChanged(tab: Tab) {
         if (tab === current && MediaService.running) updateMediaNotification(tab)
         if (tab === current) updateUi()
+        publishTabs()
     }
 
     fun blockedChanged(tab: Tab) {
@@ -663,7 +728,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
     private fun download(url: String, ua: String?, contentDisposition: String?, mime: String?) {
         if (!Urls.isWeb(url)) {
-            toast("This kind of download is not supported.")
+            toast(getString(R.string.download_unsupported))
             return
         }
         val start = {
@@ -677,9 +742,9 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
                 if (!ua.isNullOrEmpty()) req.addRequestHeader("User-Agent", ua)
                 CookieManager.getInstance().getCookie(url)?.let { req.addRequestHeader("Cookie", it) }
                 (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-                toast("Downloading $name")
+                toast(getString(R.string.download_started, name))
             } catch (e: Exception) {
-                toast("Download failed: ${e.message}")
+                toast(getString(R.string.download_failed, e.message.toString()))
             }
         }
         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
@@ -739,7 +804,9 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     /** assets/media-bridge.js and the video zoom (resources/media/video-zoom.js), in every frame. */
     private val mediaScript: String by lazy {
         listOf("media-bridge.js", "video-zoom.js").joinToString("\n") { name ->
-            assets.open(name).bufferedReader().use { it.readText() }
+            val script = assets.open(name).bufferedReader().use { it.readText() }
+            if (name != "video-zoom.js") script
+            else localizeVideoZoom(script, getString(R.string.video_zoom_original), getString(R.string.video_zoom_fill))
         }
     }
 
@@ -807,7 +874,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         if (inPip || t == null) return
         if (!t.media.background) return
         if (settings.backgroundPlay) {
-            MediaService.start(this, t.displayTitle, site(t), t.favicon, playing = true)
+            MediaService.start(this, t.displayTitle(this), site(t), t.favicon, playing = true)
         } else {
             mediaCommand("pause")
             t.webView?.onPause()
@@ -815,7 +882,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     }
 
     private fun updateMediaNotification(tab: Tab) {
-        MediaService.instance?.update(tab.displayTitle, site(tab), tab.favicon, tab.media.playing)
+        MediaService.instance?.update(tab.displayTitle(this), site(tab), tab.favicon, tab.media.playing)
     }
 
     private fun site(tab: Tab): String = Uri.parse(tab.url).host?.removePrefix("www.").orEmpty()
@@ -855,10 +922,10 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
             ),
         )
         return listOf(
-            action(android.R.drawable.ic_media_rew, "Back 10 seconds", "back", 1),
-            if (playing) action(android.R.drawable.ic_media_pause, "Pause", "pause", 2)
-            else action(android.R.drawable.ic_media_play, "Play", "play", 3),
-            action(android.R.drawable.ic_media_ff, "Forward 10 seconds", "forward", 4),
+            action(android.R.drawable.ic_media_rew, resources.getQuantityString(R.plurals.media_back, SEEK, SEEK), "back", 1),
+            if (playing) action(android.R.drawable.ic_media_pause, getString(R.string.media_pause), "pause", 2)
+            else action(android.R.drawable.ic_media_play, getString(R.string.media_play), "play", 3),
+            action(android.R.drawable.ic_media_ff, resources.getQuantityString(R.plurals.media_forward, SEEK, SEEK), "forward", 4),
         )
     }
 
@@ -877,7 +944,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
         try {
             enterPictureInPictureMode(pipParams(current))
         } catch (e: Exception) {
-            toast("Picture-in-picture is not available")
+            toast(getString(R.string.pip_unavailable))
         }
     }
 
@@ -914,13 +981,13 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
 
     // --- site permissions (camera, microphone, location) ---
 
-    private fun ask(origin: String, key: String, label: String, decided: (Boolean) -> Unit) {
+    private fun ask(origin: String, key: String, title: Int, message: Int, decided: (Boolean) -> Unit) {
         db.permission(origin, key)?.let { decided(it); return }
         AlertDialog.Builder(this)
-            .setTitle("Allow $label?")
-            .setMessage("$origin wants to use your $label. Your choice is remembered for this site.")
-            .setPositiveButton("Allow") { _, _ -> db.setPermission(origin, key, true); decided(true) }
-            .setNegativeButton("Block") { _, _ -> db.setPermission(origin, key, false); decided(false) }
+            .setTitle(title)
+            .setMessage(getString(message, origin))
+            .setPositiveButton(R.string.permission_allow) { _, _ -> db.setPermission(origin, key, true); decided(true) }
+            .setNegativeButton(R.string.permission_block) { _, _ -> db.setPermission(origin, key, false); decided(false) }
             .setOnCancelListener { decided(false) }
             .show()
     }
@@ -960,7 +1027,12 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
             }
             val res = wanted[i]
             val video = res == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-            ask(origin, if (video) "camera" else "microphone", if (video) "camera" else "microphone") { ok ->
+            ask(
+                origin,
+                if (video) "camera" else "microphone",
+                if (video) R.string.permission_camera_title else R.string.permission_microphone_title,
+                if (video) R.string.permission_camera_message else R.string.permission_microphone_message,
+            ) { ok ->
                 if (ok) granted.add(res)
                 next(i + 1)
             }
@@ -969,7 +1041,7 @@ class BrowserActivity : AppCompatActivity(), MediaService.Controls {
     }
 
     fun onGeolocationRequest(origin: String, callback: GeolocationPermissions.Callback) {
-        ask(origin, "location", "location") { ok ->
+        ask(origin, "location", R.string.permission_location_title, R.string.permission_location_message) { ok ->
             if (!ok) {
                 callback.invoke(origin, false, false)
             } else {

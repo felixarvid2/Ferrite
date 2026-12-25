@@ -13,6 +13,7 @@ const KNOWN_SCHEMES: &[&str] = &[
     "ferrite",
     "about",
     "chrome",
+    "chrome-extension",
     "data",
     "view-source",
     "blob",
@@ -20,7 +21,15 @@ const KNOWN_SCHEMES: &[&str] = &[
 ];
 
 /// Schemes that must be written with `://`.
-const AUTHORITY_SCHEMES: &[&str] = &["http", "https", "file", "ferrite", "chrome", "ftp"];
+const AUTHORITY_SCHEMES: &[&str] = &[
+    "http",
+    "https",
+    "file",
+    "ferrite",
+    "chrome",
+    "chrome-extension",
+    "ftp",
+];
 
 /// Non-IANA "TLDs" that are still treated as domains.
 const PSEUDO_TLDS: &[&str] = &[

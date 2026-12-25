@@ -1,6 +1,6 @@
 //! The CEF `App`: runs in every process (browser, renderer, GPU, ...).
 
-use super::{cef_str, SCHEME};
+use super::{cef_str, READER_SCHEME, SCHEME};
 use cef::*;
 use std::sync::OnceLock;
 
@@ -46,6 +46,9 @@ wrap_app! {
                 | o::CEF_SCHEME_OPTION_CORS_ENABLED as i32
                 | o::CEF_SCHEME_OPTION_FETCH_ENABLED as i32;
             registrar.add_custom_scheme(Some(&cef_str(SCHEME)), options);
+            // Reader view: an ordinary origin (so no CORS and no fetch).
+            let reader = o::CEF_SCHEME_OPTION_STANDARD as i32 | o::CEF_SCHEME_OPTION_SECURE as i32;
+            registrar.add_custom_scheme(Some(&cef_str(READER_SCHEME)), reader);
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -60,6 +63,10 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             crate::browser::start();
+        }
+
+        fn default_client(&self) -> Option<Client> {
+            Some(crate::browser::extensions::stray_client())
         }
 
         fn on_already_running_app_relaunch(

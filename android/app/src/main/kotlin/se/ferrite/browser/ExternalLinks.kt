@@ -22,7 +22,7 @@ object ExternalLinks {
             }
             sanitize(intent)
             val fallback = intent.getStringExtra("browser_fallback_url")
-            confirm(activity, intent.`package` ?: intent.dataString ?: "another app", intent) {
+            confirm(activity, intent.`package` ?: intent.dataString ?: activity.getString(R.string.external_another_app), intent) {
                 if (fallback != null && Urls.isWeb(fallback)) openInTab(fallback)
             }
         } else if (scheme in simple) {
@@ -45,9 +45,9 @@ object ExternalLinks {
 
     private fun confirm(activity: Activity, what: String, intent: Intent, onFail: () -> Unit) {
         AlertDialog.Builder(activity)
-            .setTitle("Open in another app?")
+            .setTitle(R.string.external_title)
             .setMessage(what.take(200))
-            .setPositiveButton("Open") { _, _ ->
+            .setPositiveButton(R.string.external_open) { _, _ ->
                 try {
                     activity.startActivity(intent)
                 } catch (_: ActivityNotFoundException) {
@@ -56,7 +56,7 @@ object ExternalLinks {
                     onFail()
                 }
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 }

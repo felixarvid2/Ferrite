@@ -38,6 +38,7 @@
 use super::{cdp, tabs, window, with_state, State, Tab, TabId, Win, WinId};
 use crate::engine::{from_userfree, post_ui};
 use cef::*;
+use ferrite_core::i18n::{tf, tr};
 use ferrite_mcp::edition::MCP_EDITION;
 use ferrite_mcp::policy::{self, Control, TabFacts};
 use ferrite_mcp::rpc::ToolOutput;
@@ -45,7 +46,7 @@ use ferrite_mcp::tools::{self, Call};
 use ferrite_mcp::wire::{self, Line};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::os::unix::io::AsRawFd;
@@ -77,12 +78,48 @@ const MAX_SCREENSHOT_B64: usize = 16 * 1024 * 1024;
 /// Name of the isolated world the helper scripts run in.
 const WORLD: &str = "ferrite-mcp";
 
+/// Whose AI it is. One never sees the tabs, or the cookies, of another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Who {
+    /// The MCP clients on the socket.
+    #[default]
+    Client,
+    /// The system's agent, in the panel of this window (`drive.rs`).
+    Agent(WinId),
+    /// An agent whose conversation is over. Its window stays for the user, but
+    /// the next conversation gets a new one, with new cookies.
+    Past(u32),
+}
+
+impl Who {
+    /// Has the user turned this on?
+    pub fn is_on(self, s: &State) -> bool {
+        match self {
+            Who::Client => s.settings.mcp_enabled,
+            Who::Agent(win) => super::drive::is_on(s, win),
+            Who::Past(_) => false,
+        }
+    }
+
+    /// May it use its tools now?
+    fn may_act(self, s: &State) -> Result<(), String> {
+        match self {
+            Who::Client if s.settings.mcp_enabled => Ok(()),
+            Who::Client => Err("AI control is turned off in Ferrite's Settings".into()),
+            Who::Agent(win) => super::drive::may_act(s, win).map_err(str::to_string),
+            Who::Past(_) => Err("The conversation is over.".into()),
+        }
+    }
+}
+
 // ---------------------------------------------------------------- state ----
 
 thread_local! {
     /// Control state per CEF browser id, for callbacks that must not touch
     /// the borrowed `State` (`on_before_browse`, `can_download`).
     static AI_BROWSERS: RefCell<HashMap<i32, Control>> = RefCell::new(HashMap::new());
+    /// Browsers that may not download, see [`may_download`].
+    static NO_DOWNLOADS: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
     static SERVER: RefCell<Option<ServerHandle>> = const { RefCell::new(None) };
     static LAST_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -106,11 +143,59 @@ pub fn sync_tab(s: &State, tab: TabId) {
             m.insert(id, t.ai);
         }
     });
+    let in_ai_window = s.windows.get(&t.win).is_some_and(|w| w.ai.is_some());
+    NO_DOWNLOADS.with(|n| {
+        let mut n = n.borrow_mut();
+        if t.ai != Control::None || t.from_ai || in_ai_window {
+            n.insert(id);
+        } else {
+            n.remove(&id);
+        }
+    });
+}
+
+/// `can_download`: a page the AI visits must not put files on the user's disk.
+/// That goes for the tabs it controls, for what those open in turn (a popup of
+/// a handed-over tab is not controlled), and for what is left in an AI window
+/// when the control has ended.
+pub fn may_download(browser_id: i32) -> bool {
+    if !NO_DOWNLOADS.with(|n| n.borrow().contains(&browser_id)) {
+        return true;
+    }
+    if !controlled_browser(browser_id) {
+        super::later(move |s| {
+            if let Some(win) = s.win_of_browser(browser_id) {
+                toast(s, win, tr("No downloads in a tab that an AI opened"));
+            }
+        });
+    }
+    false
+}
+
+/// A page in `opener` opened `tab`, by itself or because of a click.
+pub fn opened_from(s: &mut State, opener: TabId, tab: TabId) {
+    let from_ai = s
+        .tabs
+        .get(&opener)
+        .is_some_and(|t| t.ai != Control::None || t.from_ai);
+    if let (true, Some(t)) = (from_ai, s.tabs.get_mut(&tab)) {
+        t.from_ai = true;
+        sync_tab(s, tab);
+    }
+}
+
+/// The user takes the tab somewhere else.
+pub fn user_navigates(s: &mut State, tab: TabId) {
+    if let Some(t) = s.tabs.get_mut(&tab).filter(|t| t.from_ai) {
+        t.from_ai = false;
+        sync_tab(s, tab);
+    }
 }
 
 /// The browser closed.
 pub fn browser_gone(browser_id: i32) {
     AI_BROWSERS.with(|m| m.borrow_mut().remove(&browser_id));
+    NO_DOWNLOADS.with(|n| n.borrow_mut().remove(&browser_id));
 }
 
 /// Is this browser's tab under AI control? (UI thread, no `State` access.)
@@ -154,30 +239,34 @@ fn live_url(t: &Tab) -> String {
 }
 
 /// Hand a user tab over to the AI ("Let AI control this tab").
-pub fn grant(s: &mut State, tab: TabId) -> Result<(), &'static str> {
-    if !s.settings.mcp_enabled {
-        return Err("AI control is turned off in Settings");
+pub fn grant(s: &mut State, who: Who, tab: TabId) -> Result<(), &'static str> {
+    if !who.is_on(s) {
+        return Err(tr("AI control is turned off"));
     }
     let Some(t) = s.tabs.get(&tab) else {
-        return Err("no such tab");
+        return Err(tr("no such tab"));
     };
     let win = t.win;
     if s.windows
         .get(&win)
-        .is_none_or(|w| w.private || w.ai || w.closing)
+        .is_none_or(|w| w.private || w.ai.is_some() || w.closing)
     {
-        return Err("this window cannot be handed over");
+        return Err(tr("this window cannot be handed over"));
     }
     if t.closing || !policy::page_allowed(&live_url(t)) {
-        return Err("only web pages can be handed over");
+        return Err(tr("only web pages can be handed over"));
+    }
+    if t.ai != Control::None && t.ai_who != who {
+        return Err(tr("another AI controls this tab"));
     }
     if let Some(t) = s.tabs.get_mut(&tab) {
         t.ai = Control::Shared;
+        t.ai_who = who;
         t.ai_taken_back = false;
     }
     sync_tab(s, tab);
     s.mark_dirty(win);
-    toast(s, win, "The AI can now control this tab");
+    toast(s, win, tr("The AI can now control this tab"));
     Ok(())
 }
 
@@ -194,7 +283,7 @@ fn auto_grant_ok(s: &State, tab: TabId) -> bool {
         && !t.closing
         && s.windows
             .get(&t.win)
-            .is_some_and(|w| !w.private && !w.ai && !w.closing)
+            .is_some_and(|w| !w.private && w.ai.is_none() && !w.closing)
         && policy::page_allowed(&live_url(t))
 }
 
@@ -210,6 +299,7 @@ pub fn auto_grant(s: &mut State, tab: TabId) {
         return;
     };
     t.ai = Control::Shared;
+    t.ai_who = Who::Client;
     let win = t.win;
     sync_tab(s, tab);
     s.mark_dirty(win);
@@ -244,18 +334,21 @@ pub fn revoke(s: &mut State, tab: TabId) {
     t.ai = Control::None;
     let (win, browser_id) = (t.win, t.browser.as_ref().map(|b| b.identifier()));
     if let Some(id) = browser_id {
-        AI_BROWSERS.with(|m| m.borrow_mut().remove(&id));
         cdp::fail_browser(id, "AI control of the tab was stopped");
     }
+    sync_tab(s, tab);
+    // Handed over again, it starts from nothing.
+    super::drive::forget_tab(s, tab);
     s.mark_dirty(win);
-    toast(s, win, "AI control stopped");
+    toast(s, win, tr("AI control stopped"));
 }
 
-pub fn revoke_all(s: &mut State) {
+/// [`revoke`] for every tab `who` has.
+pub fn revoke_all(s: &mut State, who: Who) {
     let tabs: Vec<TabId> = s
         .tabs
         .values()
-        .filter(|t| t.ai != Control::None)
+        .filter(|t| t.ai != Control::None && t.ai_who == who)
         .map(|t| t.id)
         .collect();
     for tab in tabs {
@@ -264,15 +357,16 @@ pub fn revoke_all(s: &mut State) {
 }
 
 /// Every tab of an AI window belongs to the AI (a window it opened).
-pub fn own_all_tabs(s: &mut State, win: WinId) {
+pub fn own_all_tabs(s: &mut State, who: Who, win: WinId) {
     let ids: Vec<TabId> = s
         .windows
         .get(&win)
-        .map(|w| w.tabs.clone())
+        .map(|w| w.all_tabs())
         .unwrap_or_default();
     for id in ids {
         if let Some(t) = s.tabs.get_mut(&id) {
             t.ai = Control::Own;
+            t.ai_who = who;
         }
         sync_tab(s, id);
     }
@@ -280,10 +374,10 @@ pub fn own_all_tabs(s: &mut State, win: WinId) {
 }
 
 /// Tab menu item: hand over, or take back.
-pub fn toggle(s: &mut State, tab: TabId) {
+pub fn toggle(s: &mut State, who: Who, tab: TabId) {
     if s.ai_control(tab) != Control::None {
         revoke_by_user(s, tab);
-    } else if let Err(msg) = grant(s, tab) {
+    } else if let Err(msg) = grant(s, who, tab) {
         if let Some(win) = s.tabs.get(&tab).map(|t| t.win) {
             toast(s, win, msg);
         }
@@ -291,22 +385,19 @@ pub fn toggle(s: &mut State, tab: TabId) {
 }
 
 /// Should the tab menu offer "Let AI control this tab" / "Take back control"?
-pub fn menu_state(s: &State, tab: TabId) -> Option<bool> {
-    if !s.settings.mcp_enabled {
-        return None;
-    }
+pub fn menu_state(s: &State, who: Who, tab: TabId) -> Option<bool> {
     let t = s.tabs.get(&tab)?;
     match t.ai {
         Control::None => {
-            let ok = s
-                .windows
-                .get(&t.win)
-                .is_some_and(|w| !w.private && !w.ai && !w.closing)
+            let ok = who.is_on(s)
+                && s.windows
+                    .get(&t.win)
+                    .is_some_and(|w| !w.private && w.ai.is_none() && !w.closing)
                 && !t.closing
                 && policy::page_allowed(&live_url(t));
             ok.then_some(false)
         }
-        _ => Some(true),
+        _ => (t.ai_who == who).then_some(true),
     }
 }
 
@@ -334,7 +425,7 @@ pub fn apply_settings(s: &mut State) {
     } else {
         stop_server();
         LAST_ERROR.with(|e| *e.borrow_mut() = None);
-        revoke_all(s);
+        revoke_all(s, Who::Client);
     }
 }
 
@@ -346,7 +437,11 @@ pub fn status(s: &State) -> Value {
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("ferrite-mcp")))
         .filter(|p| p.is_file());
-    let controlled = s.tabs.values().filter(|t| t.ai != Control::None).count();
+    let controlled = s
+        .tabs
+        .values()
+        .filter(|t| t.ai != Control::None && t.ai_who == Who::Client)
+        .count();
     json!({
         "enabled": s.settings.mcp_enabled,
         "allow_evaluate": s.settings.mcp_allow_evaluate,
@@ -372,18 +467,23 @@ fn start_server(path: &Path) -> Result<(), String> {
     }
     stop_server();
     if path.as_os_str().len() > wire::MAX_SOCKET_PATH {
-        return Err(format!(
-            "the socket path is longer than {} bytes; set FERRITE_MCP_SOCKET to a shorter one",
-            wire::MAX_SOCKET_PATH
+        return Err(tf(
+            "the socket path is longer than {max} bytes; set FERRITE_MCP_SOCKET to a shorter one",
+            &[("max", &wire::MAX_SOCKET_PATH)],
         ));
     }
-    let listener = bind(path).map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
+    let listener = bind(path).map_err(|e| {
+        tf(
+            "cannot listen on {path}: {e}",
+            &[("path", &path.display()), ("e", &e)],
+        )
+    })?;
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     std::thread::Builder::new()
         .name("mcp-accept".into())
         .spawn(move || accept_loop(listener, flag))
-        .map_err(|e| format!("cannot start the MCP thread: {e}"))?;
+        .map_err(|e| tf("cannot start the MCP thread: {e}", &[("e", &e)]))?;
     tracing::info!("MCP: listening on {}", path.display());
     SERVER.with(|h| {
         *h.borrow_mut() = Some(ServerHandle {
@@ -408,13 +508,13 @@ fn bind(path: &Path) -> std::io::Result<UnixListener> {
         if !meta.file_type().is_socket() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
-                "a file that is not a socket is in the way",
+                tr("a file that is not a socket is in the way"),
             ));
         }
         if UnixStream::connect(path).is_ok() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AddrInUse,
-                "another Ferrite is listening there",
+                tr("another Ferrite is listening there"),
             ));
         }
         std::fs::remove_file(path)?;
@@ -530,7 +630,7 @@ fn handle_line(line: &str) -> String {
     let args = msg.get("args").unwrap_or(&empty);
     let out = match tools::parse_call(tool, args) {
         Err(e) => ToolOutput::error(format!("Invalid arguments: {e}")),
-        Ok(call) => catch_unwind(AssertUnwindSafe(|| run(call)))
+        Ok(call) => catch_unwind(AssertUnwindSafe(|| run(Who::Client, call)))
             .unwrap_or_else(|_| ToolOutput::error("internal error")),
     };
     wire::ok_line(&id, &out.content, out.is_error)
@@ -549,18 +649,19 @@ fn ui<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Result<R, St
         .map_err(|_| "Ferrite is busy; try again".to_string())?
 }
 
-fn ui_state<R: Send + 'static>(
+pub fn ui_state<R: Send + 'static>(
     f: impl FnOnce(&mut State) -> R + Send + 'static,
 ) -> Result<R, String> {
     ui(move || with_state(f))?.ok_or_else(|| "Ferrite is busy; try again".to_string())
 }
 
 /// May the tools act on `tab` right now?
-fn check(s: &State, tab: TabId) -> Result<(), String> {
-    if !s.settings.mcp_enabled {
-        return Err("AI control is turned off in Ferrite's Settings".into());
-    }
+fn check(s: &State, who: Who, tab: TabId) -> Result<(), String> {
+    who.may_act(s)?;
     let t = s.tabs.get(&tab).ok_or("no such tab")?;
+    if t.ai != Control::None && t.ai_who != who {
+        return Err("no such tab".into()); // somebody else's
+    }
     let win = s.windows.get(&t.win);
     let url = live_url(t);
     policy::may_control(&TabFacts {
@@ -570,7 +671,7 @@ fn check(s: &State, tab: TabId) -> Result<(), String> {
         url: &url,
     })?;
     // Own tabs live in the AI window, handed-over ones in the user's.
-    let in_ai_window = win.is_some_and(|w| w.ai);
+    let in_ai_window = win.is_some_and(|w| w.ai.is_some());
     if (t.ai == Control::Own) != in_ai_window {
         return Err("no such tab".into());
     }
@@ -579,11 +680,11 @@ fn check(s: &State, tab: TabId) -> Result<(), String> {
 
 /// One DevTools call on a controlled tab, and its answer. The tab must still
 /// be controlled when the answer arrives.
-fn cdp_call(tab: TabId, method: &'static str, params: Value) -> Result<Value, String> {
+fn cdp_call(who: Who, tab: TabId, method: &'static str, params: Value) -> Result<Value, String> {
     let (tx, rx) = mpsc::channel::<cdp::CdpResult>();
     ui(move || -> Result<(), String> {
         let browser = with_state(|s| {
-            check(s, tab)?;
+            check(s, who, tab)?;
             s.tabs
                 .get(&tab)
                 .and_then(|t| t.browser.clone())
@@ -607,19 +708,20 @@ fn cdp_call(tab: TabId, method: &'static str, params: Value) -> Result<Value, St
     let res = rx
         .recv_timeout(Duration::from_millis(CDP_TIMEOUT_MS as u64 + 3000))
         .map_err(|_| "the page did not answer".to_string())??;
-    ui_state(move |s| check(s, tab))??;
+    ui_state(move |s| check(s, who, tab))??;
     Ok(res)
 }
 
 /// Run `expression` in the isolated world of the tab's main frame.
-fn isolated_eval(tab: TabId, expression: String) -> Result<Value, String> {
-    let tree = cdp_call(tab, "Page.getFrameTree", json!({}))?;
+fn isolated_eval(who: Who, tab: TabId, expression: String) -> Result<Value, String> {
+    let tree = cdp_call(who, tab, "Page.getFrameTree", json!({}))?;
     let frame_id = tree
         .pointer("/frameTree/frame/id")
         .and_then(Value::as_str)
         .ok_or("the page has no main frame")?
         .to_string();
     let world = cdp_call(
+        who,
         tab,
         "Page.createIsolatedWorld",
         json!({ "frameId": frame_id, "worldName": WORLD }),
@@ -629,6 +731,7 @@ fn isolated_eval(tab: TabId, expression: String) -> Result<Value, String> {
         .and_then(Value::as_i64)
         .ok_or("could not create the script context")?;
     let r = cdp_call(
+        who,
         tab,
         "Runtime.evaluate",
         json!({ "expression": expression, "contextId": context, "returnByValue": true }),
@@ -651,9 +754,9 @@ struct TabInfo {
     title: String,
 }
 
-fn tab_info(tab: TabId) -> Result<TabInfo, String> {
+fn tab_info(who: Who, tab: TabId) -> Result<TabInfo, String> {
     ui_state(move |s| {
-        check(s, tab)?;
+        check(s, who, tab)?;
         let t = s.tabs.get(&tab).ok_or("no such tab")?;
         Ok::<_, String>(TabInfo {
             browser: t.browser.is_some(),
@@ -670,21 +773,21 @@ fn tab_info(tab: TabId) -> Result<TabInfo, String> {
 }
 
 /// Make sure the tab has a browser (wake a sleeping tab) and wait for it.
-fn prepare(tab: TabId) -> Result<TabInfo, String> {
-    let info = tab_info(tab)?;
+fn prepare(who: Who, tab: TabId) -> Result<TabInfo, String> {
+    let info = tab_info(who, tab)?;
     if info.browser {
         return Ok(info);
     }
     ui_state(move |s| {
-        if check(s, tab).is_ok() {
+        if check(s, who, tab).is_ok() {
             tabs::create_view(s, tab);
         }
     })?;
     let deadline = Instant::now() + LOAD_WAIT;
     loop {
-        let info = tab_info(tab)?;
+        let info = tab_info(who, tab)?;
         if info.browser && !info.deferred {
-            return wait_loaded(tab, 0, info.url.as_str() == "about:blank");
+            return wait_loaded(who, tab, 0, info.url.as_str() == "about:blank");
         }
         if Instant::now() > deadline {
             return Err("the tab did not wake up".into());
@@ -696,10 +799,10 @@ fn prepare(tab: TabId) -> Result<TabInfo, String> {
 /// Wait until a load that started after `since` has finished. Gives up
 /// quietly when no load starts within a few seconds (same-document
 /// navigation) or after [`LOAD_WAIT`] (slow page: the caller says so).
-fn wait_loaded(tab: TabId, since: u64, expect_blank: bool) -> Result<TabInfo, String> {
+fn wait_loaded(who: Who, tab: TabId, since: u64, expect_blank: bool) -> Result<TabInfo, String> {
     let start = Instant::now();
     loop {
-        let info = tab_info(tab)?;
+        let info = tab_info(who, tab)?;
         let settled = info.browser
             && !info.deferred
             && !info.loading
@@ -719,10 +822,24 @@ fn wait_loaded(tab: TabId, since: u64, expect_blank: bool) -> Result<TabInfo, St
 }
 
 /// Bring the tab to the front of its window (rendering and input need it).
-fn activate(tab: TabId) -> Result<(), String> {
+fn activate(who: Who, tab: TabId) -> Result<(), String> {
     ui_state(move |s| {
-        check(s, tab)?;
+        check(s, who, tab)?;
         let win = s.tabs.get(&tab).map(|t| t.win).ok_or("no such tab")?;
+        if who != Who::Client {
+            // The user may be typing in the panel or another tab: the agent
+            // neither takes the focus nor changes what the user looks at.
+            if s.active_tab(win) == Some(tab) {
+                return Ok(());
+            }
+            if s.ai_control(tab) == Control::Shared {
+                return Err("the user is looking at another tab now; ask the user to go to this one, or use snapshot".into());
+            }
+        }
+        let parked = s.windows.get(&win).is_some_and(|w| !w.tabs.contains(&tab));
+        if parked {
+            return Err("the user has this tab in another workspace; ask the user to go there, or use snapshot".into());
+        }
         tabs::activate(s, win, tab);
         Ok::<_, String>(())
     })??;
@@ -752,31 +869,34 @@ fn describe(nonce: &str, tab: TabId, info: &TabInfo, note: &str) -> ToolOutput {
 
 // ---------------------------------------------------------------- tools ----
 
-fn run(call: Call) -> ToolOutput {
+pub fn run(who: Who, call: Call) -> ToolOutput {
     let nonce = policy::nonce();
-    match run_inner(call, &nonce) {
+    match run_inner(who, call, &nonce) {
         Ok(out) => out,
         Err(e) => ToolOutput::error(e),
     }
 }
 
-fn run_inner(call: Call, nonce: &str) -> Result<ToolOutput, String> {
+fn run_inner(who: Who, call: Call, nonce: &str) -> Result<ToolOutput, String> {
     match call {
-        Call::ListTabs => list_tabs(nonce),
-        Call::OpenTab { url } => open_tab(nonce, url),
+        Call::ListTabs => list_tabs(who, nonce),
+        Call::OpenTab { url } => open_tab(who, nonce, url),
         Call::Navigate { tab, url } => {
-            let before = prepare(tab)?.load_seq;
+            let before = prepare(who, tab)?.load_seq;
             ui_state(move |s| {
-                check(s, tab)?;
-                tabs::load_url(s, tab, &url);
+                check(s, who, tab)?;
+                match who {
+                    Who::Client => tabs::load_url(s, tab, &url),
+                    _ => tabs::load_quietly(s, tab, &url),
+                }
                 Ok::<_, String>(())
             })??;
-            let info = wait_loaded(tab, before, false)?;
+            let info = wait_loaded(who, tab, before, false)?;
             Ok(describe(nonce, tab, &info, "Navigated."))
         }
         Call::CloseTab { tab } => {
             let own = ui_state(move |s| {
-                check(s, tab)?;
+                check(s, who, tab)?;
                 let own = s.ai_control(tab) == Control::Own;
                 if own {
                     tabs::close_tab(s, tab);
@@ -797,9 +917,9 @@ fn run_inner(call: Call, nonce: &str) -> Result<ToolOutput, String> {
                 Call::Forward { .. } => 1,
                 _ => 2,
             };
-            let before = prepare(tab)?.load_seq;
+            let before = prepare(who, tab)?.load_seq;
             ui_state(move |s| {
-                check(s, tab)?;
+                check(s, who, tab)?;
                 let t = s.tabs.get(&tab).ok_or("no such tab")?;
                 let b = t.browser.clone().ok_or("the tab is not loaded yet")?;
                 match kind {
@@ -813,32 +933,30 @@ fn run_inner(call: Call, nonce: &str) -> Result<ToolOutput, String> {
                 }
                 Ok(())
             })??;
-            let info = wait_loaded(tab, before, false)?;
+            let info = wait_loaded(who, tab, before, false)?;
             Ok(describe(nonce, tab, &info, "Done."))
         }
-        Call::Snapshot { tab } => snapshot(nonce, tab),
-        Call::Screenshot { tab } => screenshot(tab),
-        Call::Click { tab, element } => click(nonce, tab, &element),
+        Call::Snapshot { tab } => snapshot(who, nonce, tab),
+        Call::Screenshot { tab } => screenshot(who, tab),
+        Call::Click { tab, element } => click(who, nonce, tab, &element),
         Call::Type {
             tab,
             element,
             text,
             submit,
-        } => type_text(nonce, tab, &element, &text, submit),
-        Call::WaitFor { tab, text, seconds } => wait_for(nonce, tab, text, seconds),
-        Call::Evaluate { tab, js } => evaluate(nonce, tab, js),
+        } => type_text(who, nonce, tab, &element, &text, submit),
+        Call::WaitFor { tab, text, seconds } => wait_for(who, nonce, tab, text, seconds),
+        Call::Evaluate { tab, js } => evaluate(who, nonce, tab, js),
     }
 }
 
-fn list_tabs(nonce: &str) -> Result<ToolOutput, String> {
-    let rows = ui_state(|s| {
-        if !s.settings.mcp_enabled {
-            return Err("AI control is turned off in Ferrite's Settings".to_string());
-        }
+fn list_tabs(who: Who, nonce: &str) -> Result<ToolOutput, String> {
+    let rows = ui_state(move |s| {
+        who.may_act(s)?;
         let mut rows = Vec::new();
         for w in s.windows.values().filter(|w| !w.private && !w.closing) {
-            for id in &w.tabs {
-                if check(s, *id).is_err() {
+            for id in &w.all_tabs() {
+                if check(s, who, *id).is_err() {
                     continue;
                 }
                 let Some(t) = s.tabs.get(id) else { continue };
@@ -861,7 +979,7 @@ fn list_tabs(nonce: &str) -> Result<ToolOutput, String> {
                 ));
             }
         }
-        Ok(rows)
+        Ok::<_, String>(rows)
     })??;
     if rows.is_empty() {
         return Ok(ToolOutput::text(
@@ -875,12 +993,12 @@ fn list_tabs(nonce: &str) -> Result<ToolOutput, String> {
     )))
 }
 
-fn open_tab(nonce: &str, url: String) -> Result<ToolOutput, String> {
+fn open_tab(who: Who, nonce: &str, url: String) -> Result<ToolOutput, String> {
     let tab = ui_state(move |s| {
-        if !s.settings.mcp_enabled {
-            return Err("AI control is turned off in Ferrite's Settings".to_string());
-        }
-        let counted = |t: &&Tab| t.ai == Control::Own || (MCP_EDITION && t.ai == Control::Shared);
+        who.may_act(s)?;
+        let counted = |t: &&Tab| {
+            t.ai_who == who && (t.ai == Control::Own || (MCP_EDITION && t.ai == Control::Shared))
+        };
         if s.tabs.values().filter(counted).count() >= MAX_AI_TABS {
             return Err(format!(
                 "too many AI tabs open (limit {MAX_AI_TABS}); close some first"
@@ -889,7 +1007,7 @@ fn open_tab(nonce: &str, url: String) -> Result<ToolOutput, String> {
         if MCP_EDITION {
             // No isolated AI window: a tab of the user's own (persistent)
             // profile, so logins done for the AI persist.
-            let usable = |w: &&Win| !w.private && !w.ai && !w.closing;
+            let usable = |w: &&Win| !w.private && w.ai.is_none() && !w.closing;
             let win = s
                 .last_window_focus
                 .and_then(|id| s.windows.get(&id))
@@ -908,6 +1026,7 @@ fn open_tab(nonce: &str, url: String) -> Result<ToolOutput, String> {
                 .ok_or("could not open a tab")?;
             if let Some(t) = s.tabs.get_mut(&tab) {
                 t.ai = Control::Shared;
+                t.ai_who = who;
                 t.ai_taken_back = false;
             }
             sync_tab(s, tab);
@@ -917,26 +1036,31 @@ fn open_tab(nonce: &str, url: String) -> Result<ToolOutput, String> {
         let win = match s
             .windows
             .values()
-            .find(|w| w.ai && !w.closing)
+            .find(|w| w.ai == Some(who) && !w.closing)
             .map(|w| w.id)
         {
             Some(w) => w,
             None => {
                 let mut init = window::WindowInit::normal(vec![]);
-                init.ai = true;
+                init.ai = Some(who);
                 init.tabs.clear();
-                window::open_window(s, init).ok_or("could not open the AI window")?
+                let win = window::open_window(s, init).ok_or("could not open the AI window")?;
+                if let Who::Agent(asker) = who {
+                    // The conversation stays in front.
+                    super::later(move |s| window::raise(s, asker));
+                }
+                win
             }
         };
         let opts = tabs::NewTab {
-            ai: true,
+            ai: Some(who),
             ..Default::default()
         };
         let tab = tabs::new_tab(s, win, &url, opts).ok_or("could not open a tab")?;
         sync_tab(s, tab);
         Ok(tab)
     })??;
-    let info = wait_loaded(tab, 0, false)?;
+    let info = wait_loaded(who, tab, 0, false)?;
     Ok(describe(
         nonce,
         tab,
@@ -962,7 +1086,7 @@ const SNAPSHOT_JS: &str = r##"(() => {
   };
   const label = el => ((el.getAttribute("aria-label") || (el.labels && el.labels[0] && el.labels[0].innerText) ||
     el.getAttribute("title") || el.getAttribute("placeholder") || el.getAttribute("alt") || el.innerText ||
-    el.value || el.getAttribute("name") || "") + "").replace(/\s+/g, " ").trim().slice(0, 120);
+    (/^(button|submit|reset)$/.test(el.type) && el.value) || el.getAttribute("name") || "") + "").replace(/\s+/g, " ").trim().slice(0, 120);
   const add = (node, kind, extra) => {
     flush(); const id = "e" + (++st.n); st.refs.set(id, node);
     out.push(kind + " [" + id + "] " + extra); size += 20 + extra.length;
@@ -1016,9 +1140,9 @@ const SNAPSHOT_JS: &str = r##"(() => {
   return { title: document.title, url: location.href, text: out.join("\n") };
 })()"##;
 
-fn snapshot(nonce: &str, tab: TabId) -> Result<ToolOutput, String> {
-    prepare(tab)?;
-    let v = isolated_eval(tab, SNAPSHOT_JS.to_string())?;
+fn snapshot(who: Who, nonce: &str, tab: TabId) -> Result<ToolOutput, String> {
+    prepare(who, tab)?;
+    let v = isolated_eval(who, tab, SNAPSHOT_JS.to_string())?;
     let title = v.get("title").and_then(Value::as_str).unwrap_or("");
     let url = v.get("url").and_then(Value::as_str).unwrap_or("");
     let text = v.get("text").and_then(Value::as_str).unwrap_or("");
@@ -1036,10 +1160,15 @@ fn snapshot(nonce: &str, tab: TabId) -> Result<ToolOutput, String> {
     )))
 }
 
-fn screenshot(tab: TabId) -> Result<ToolOutput, String> {
-    prepare(tab)?;
-    activate(tab)?;
-    let v = cdp_call(tab, "Page.captureScreenshot", json!({ "format": "png" }))?;
+fn screenshot(who: Who, tab: TabId) -> Result<ToolOutput, String> {
+    prepare(who, tab)?;
+    activate(who, tab)?;
+    let v = cdp_call(
+        who,
+        tab,
+        "Page.captureScreenshot",
+        json!({ "format": "png" }),
+    )?;
     let data = v
         .get("data")
         .and_then(Value::as_str)
@@ -1070,17 +1199,89 @@ fn element_js(element: &str, body: &str) -> String {
     )
 }
 
-fn after_action(nonce: &str, tab: TabId, before: u64, note: &str) -> Result<ToolOutput, String> {
+/// What the user is asked about: the element's name and kind as a person sees
+/// them, and the site it is on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    pub label: String,
+    pub kind: String,
+    pub host: String,
+}
+
+pub fn facts(who: Who, tab: TabId, element: &str) -> Result<Facts, String> {
+    let info = prepare(who, tab)?;
+    let v = isolated_eval(
+        who,
+        tab,
+        element_js(
+            element,
+            r#"const text = v => String(v || "").replace(/\s+/g, " ").trim();
+  const tag = el.tagName.toLowerCase(), type = text(el.getAttribute("type")).toLowerCase();
+  const button = tag === "input" && ["button", "submit", "reset"].includes(type);
+  const label = [el.innerText, button && el.value, el.getAttribute("aria-label"),
+    el.labels && el.labels[0] && el.labels[0].innerText, el.getAttribute("placeholder"),
+    el.getAttribute("title"), el.getAttribute("alt"), el.getAttribute("name")].map(text).find(Boolean) || "";
+  let to = ""; try { if (tag === "a" && el.href) to = new URL(el.href).host; } catch (_) {}
+  const kind = tag === "a" ? "link" + (to && to !== location.host ? " to " + to : "")
+    : button || tag === "button" ? "button" : type === "password" ? "password field"
+    : tag === "select" ? "list" : ["input", "textarea"].includes(tag) ? type === "checkbox" || type === "radio" ? type : "field"
+    : "element";
+  return { label: label.slice(0, 120), kind: kind.slice(0, 200) };"#,
+        ),
+    )?;
+    if let Some(e) = v.get("error").and_then(Value::as_str) {
+        return Err(e.to_string());
+    }
+    let get = |key: &str| {
+        let text = v.get(key).and_then(Value::as_str).unwrap_or("");
+        policy::sanitize(text).replace(['\n', '\t'], " ")
+    };
+    Ok(Facts {
+        label: get("label"),
+        kind: get("kind"),
+        host: host_of(&info.url),
+    })
+}
+
+/// The site as shown to the user: host, and port if it is not the usual one.
+pub fn host_of(url: &str) -> String {
+    let Ok(u) = url::Url::parse(url) else {
+        return String::new();
+    };
+    match (u.host_str(), u.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_string(),
+        _ => u.scheme().to_string(),
+    }
+}
+
+/// Where a tab is, and whose it is.
+pub fn place(who: Who, tab: TabId) -> Result<(Control, String), String> {
+    ui_state(move |s| {
+        check(s, who, tab)?;
+        let t = s.tabs.get(&tab).ok_or("no such tab")?;
+        Ok((t.ai, host_of(&live_url(t))))
+    })?
+}
+
+fn after_action(
+    who: Who,
+    nonce: &str,
+    tab: TabId,
+    before: u64,
+    note: &str,
+) -> Result<ToolOutput, String> {
     std::thread::sleep(Duration::from_millis(300));
-    let info = wait_loaded(tab, before, false)?;
+    let info = wait_loaded(who, tab, before, false)?;
     Ok(describe(nonce, tab, &info, note))
 }
 
-fn click(nonce: &str, tab: TabId, element: &str) -> Result<ToolOutput, String> {
-    prepare(tab)?;
-    activate(tab)?;
-    let before = tab_info(tab)?.load_seq;
+fn click(who: Who, nonce: &str, tab: TabId, element: &str) -> Result<ToolOutput, String> {
+    prepare(who, tab)?;
+    activate(who, tab)?;
+    let before = tab_info(who, tab)?.load_seq;
     let pos = isolated_eval(
+        who,
         tab,
         element_js(
             element,
@@ -1089,8 +1290,10 @@ fn click(nonce: &str, tab: TabId, element: &str) -> Result<ToolOutput, String> {
   if (r.width === 0 || r.height === 0) return { error: "the element has no visible area" };
   const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1);
   const y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
-  const top = document.elementFromPoint(x, y);
-  const covered = !(top && (top === el || el.contains(top) || top.contains(el)));
+  let top = document.elementFromPoint(x, y);
+  for (let inner; top && top.shadowRoot && (inner = top.shadowRoot.elementFromPoint(x, y)) && inner !== top;) top = inner;
+  const label = el.closest("label"), labels = [label, ...(el.labels || [])].filter(Boolean);
+  const covered = !(top && (top === el || el.contains(top) || top.contains(el) || labels.some(l => l.contains(top))));
   return { x, y, covered };"#,
         ),
     )?;
@@ -1103,22 +1306,35 @@ fn click(nonce: &str, tab: TabId, element: &str) -> Result<ToolOutput, String> {
     ) else {
         return Err("could not locate the element".into());
     };
+    let covered = pos.get("covered").and_then(Value::as_bool) == Some(true);
+    if covered && who != Who::Client {
+        // The user approved a click on this element, not on what lies over it.
+        return Err("another element covers it; deal with that one first".into());
+    }
     for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
         cdp_call(
+            who,
             tab,
             "Input.dispatchMouseEvent",
             json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1 }),
         )?;
     }
-    let note = if pos.get("covered").and_then(Value::as_bool) == Some(true) {
+    let note = if covered {
         format!("Clicked {element}, but another element covers it, so that element got the click.")
     } else {
         format!("Clicked {element}.")
     };
-    after_action(nonce, tab, before, &note)
+    after_action(who, nonce, tab, before, &note)
 }
 
-fn key(tab: TabId, kind: &str, name: &str, code: u32, text: Option<&str>) -> Result<(), String> {
+fn key(
+    who: Who,
+    tab: TabId,
+    kind: &str,
+    name: &str,
+    code: u32,
+    text: Option<&str>,
+) -> Result<(), String> {
     let mut p = json!({
         "type": kind, "key": name, "code": name,
         "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code,
@@ -1126,20 +1342,22 @@ fn key(tab: TabId, kind: &str, name: &str, code: u32, text: Option<&str>) -> Res
     if let Some(t) = text {
         p["text"] = json!(t);
     }
-    cdp_call(tab, "Input.dispatchKeyEvent", p).map(|_| ())
+    cdp_call(who, tab, "Input.dispatchKeyEvent", p).map(|_| ())
 }
 
 fn type_text(
+    who: Who,
     nonce: &str,
     tab: TabId,
     element: &str,
     text: &str,
     submit: bool,
 ) -> Result<ToolOutput, String> {
-    prepare(tab)?;
-    activate(tab)?;
-    let before = tab_info(tab)?.load_seq;
+    prepare(who, tab)?;
+    activate(who, tab)?;
+    let before = tab_info(who, tab)?.load_seq;
     let prep = isolated_eval(
+        who,
         tab,
         element_js(
             element,
@@ -1169,6 +1387,7 @@ fn type_text(
     if prep.get("kind").and_then(Value::as_str) == Some("select") {
         let want = serde_json::Value::String(text.to_string());
         let r = isolated_eval(
+            who,
             tab,
             element_js(
                 element,
@@ -1187,36 +1406,37 @@ fn type_text(
             return Err(e.to_string());
         }
     } else if text.is_empty() {
-        key(tab, "rawKeyDown", "Backspace", 8, None)?;
-        key(tab, "keyUp", "Backspace", 8, None)?;
+        key(who, tab, "rawKeyDown", "Backspace", 8, None)?;
+        key(who, tab, "keyUp", "Backspace", 8, None)?;
     } else {
-        cdp_call(tab, "Input.insertText", json!({ "text": text }))?;
+        cdp_call(who, tab, "Input.insertText", json!({ "text": text }))?;
     }
     if submit {
-        key(tab, "rawKeyDown", "Enter", 13, None)?;
-        key(tab, "char", "Enter", 13, Some("\r"))?;
-        key(tab, "keyUp", "Enter", 13, None)?;
+        key(who, tab, "rawKeyDown", "Enter", 13, None)?;
+        key(who, tab, "char", "Enter", 13, Some("\r"))?;
+        key(who, tab, "keyUp", "Enter", 13, None)?;
     }
     let note = format!(
         "Typed into {element}{}.",
         if submit { " and pressed Enter" } else { "" }
     );
-    after_action(nonce, tab, before, &note)
+    after_action(who, nonce, tab, before, &note)
 }
 
 fn wait_for(
+    who: Who,
     nonce: &str,
     tab: TabId,
     text: Option<String>,
     seconds: f64,
 ) -> Result<ToolOutput, String> {
-    prepare(tab)?;
+    prepare(who, tab)?;
     let deadline = Instant::now() + Duration::from_secs_f64(seconds);
     let Some(text) = text else {
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
-        let info = tab_info(tab)?;
+        let info = tab_info(who, tab)?;
         return Ok(describe(
             nonce,
             tab,
@@ -1229,8 +1449,8 @@ fn wait_for(
         r#"(() => {{ const t = document.body ? document.body.innerText : ""; return t.includes({want}); }})()"#
     );
     loop {
-        if isolated_eval(tab, script.clone())?.as_bool() == Some(true) {
-            let info = tab_info(tab)?;
+        if isolated_eval(who, tab, script.clone())?.as_bool() == Some(true) {
+            let info = tab_info(who, tab)?;
             return Ok(describe(nonce, tab, &info, "The text is on the page."));
         }
         if Instant::now() >= deadline {
@@ -1242,7 +1462,10 @@ fn wait_for(
     }
 }
 
-fn evaluate(nonce: &str, tab: TabId, js: String) -> Result<ToolOutput, String> {
+fn evaluate(who: Who, nonce: &str, tab: TabId, js: String) -> Result<ToolOutput, String> {
+    if who != Who::Client {
+        return Err("unknown tool evaluate".into());
+    }
     let allowed = ui_state(|s| s.settings.mcp_enabled && s.settings.mcp_allow_evaluate)?;
     if !allowed {
         return Err(
@@ -1250,13 +1473,14 @@ fn evaluate(nonce: &str, tab: TabId, js: String) -> Result<ToolOutput, String> {
                 .into(),
         );
     }
-    prepare(tab)?;
+    prepare(who, tab)?;
     let r = cdp_call(
+        who,
         tab,
         "Runtime.evaluate",
         json!({ "expression": js, "returnByValue": true, "awaitPromise": true, "timeout": 10000 }),
     )?;
-    let url = tab_info(tab)?.url;
+    let url = tab_info(who, tab)?.url;
     if let Some(ex) = r.get("exceptionDetails") {
         let msg = ex
             .pointer("/exception/description")

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+    <Preference
+        app:key="sync_about"
+        app:selectable="false"
+        app:summary="@string/sync_about"
+        app:title="@string/sync_title" />
+    <PreferenceCategory app:title="@string/sync_pair_category">
+        <Preference
+            app:key="sync_scan"
+            app:summary="@string/sync_scan_summary"
+            app:title="@string/sync_scan" />
+        <Preference
+            app:key="sync_code"
+            app:summary="@string/sync_enter_code_summary"
+            app:title="@string/sync_enter_code" />
+    </PreferenceCategory>
+    <PreferenceCategory
+        app:key="sync_devices"
+        app:title="@string/sync_devices" />
+    <PreferenceCategory app:title="@string/sync_what">
+        <SwitchPreferenceCompat
+            app:enabled="false"
+            app:key="sync_bookmarks"
+            app:persistent="false"
+            app:title="@string/bookmarks" />
+        <SwitchPreferenceCompat
+            app:enabled="false"
+            app:key="sync_history"
+            app:persistent="false"
+            app:title="@string/history" />
+        <SwitchPreferenceCompat
+            app:enabled="false"
+            app:key="sync_tabs"
+            app:persistent="false"
+            app:title="@string/sync_open_tabs" />
+        <SwitchPreferenceCompat
+            app:enabled="false"
+            app:key="sync_settings"
+            app:persistent="false"
+            app:title="@string/settings" />
+    </PreferenceCategory>
+    <PreferenceCategory>
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="sync_background"
+            app:summary="@string/sync_background_summary"
+            app:title="@string/sync_background" />
+        <Preference
+            app:key="sync_now"
+            app:title="@string/sync_now" />
+    </PreferenceCategory>
+</PreferenceScreen>

@@ -25,6 +25,15 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
 - Tab sleeping unloads idle background tabs to save memory.
 - Proton Pass logins can be filled, saved after you sign in, and 2FA codes
   fetched, through Proton's `pass-cli` (Settings > Passwords).
+- Chrome extensions from the Chrome Web Store, in standard Ferrite (see Extensions below).
+- Workspaces (sets of tabs, optionally with their own logins) and tab groups, kept over restarts (see
+  Workspaces and tab groups below).
+- Sync of bookmarks, history, open tabs and some settings with Ferrite for Android and other computers on
+  the home network, and sending pages between devices (see Sync below).
+- Reader view, spell checking, zoom remembered per site, and an address bar suggestion list that lies over
+  the page.
+- Languages: English and Swedish (Settings > Appearance > Language).
+- Closing a window or quitting asks before typed text is lost, and tabs with typed text are not put to sleep.
 - Bookmarks and history can be imported from Chrome, Chromium, Brave, Edge, Vivaldi
   and Firefox profiles (Settings > Import). Passwords are not imported.
 - Ad and tracker blocking uses EasyList, EasyPrivacy and uBlock Origin's lists
@@ -34,8 +43,148 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
   exists and offers a link in the menu and on `ferrite://about/`. It sends one
   anonymous request with the user agent `Ferrite/<version>` and installs
   nothing. Turn it off in Settings > Privacy and security (Check for updates).
+- On a computer of the LFS system, a side panel asks the system's AI agent (goose)
+  about the page or the selection. It is shown only when the system has
+  `/etc/ai/agent.toml`. See "Asking the system's agent" below.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
+
+## Asking the system's agent
+
+On a computer of the LFS system ([felixarvid2/LFS](https://github.com/felixarvid2/LFS)), the agent
+panel talks to the same AI agent that its terminal and file manager use: goose, through `goose serve`
+over ACP (JSON-RPC over WebSocket, `ws://host:port/acp`). It uses the same settings and secret.
+
+The panel needs `/etc/ai/agent.toml` (or `$AI_AGENT_CONFIG`) and the secret in
+`/etc/ai/client/goose-secret` (or `$AI_ACP_SECRET`). Your user must be in the group `ai-users`.
+Without the config file there is no button, menu item or shortcut.
+
+- **Open**: the toolbar button, `Ctrl+Shift+A`, the menu item "Ask the agent", or right-click a
+  selection and choose "Ask the agent about “…”". The panel is right of the page. Enter sends,
+  Shift+Enter starts a new line.
+- **Buttons**: "Summarise this page", "Explain the selected text" and "Translate this page". They ask
+  for the answer in the language of the system locale.
+- **What is sent**: nothing until you ask. Then the question and, unless you untick it, the active
+  tab's title, address (without user name, password and fragment), selection (up to 8 000 characters)
+  and visible text (up to 24 000 characters) of the main frame, read at that moment. Values of input
+  fields are not included. Passwords, keys, tokens and the patterns in `[privacy]` of `agent.toml` are
+  removed first. If the privacy rules cannot be read, nothing is sent. "Show what was sent" shows the
+  exact prompt. Files under `never_read` and Ferrite's own pages are never shared. The footer names
+  the provider that gets the question, or says that it is answered on this computer (`ai-local`).
+- **goose's own tools**: each use needs your approval, "Allow once" or "Deny". The panel has no "always allow", because
+  page text can try to trick the agent. Allow does nothing for the first 500 ms after the prompt
+  appears.
+- **Conversations**: one per window, on its own connection. It is kept while the panel is closed.
+  "New conversation" starts over. There is no panel in private windows, AI windows or Ferrite-mcp.
+  goose keeps its conversations on disk; Ferrite does not save any of them.
+- **Answers**: Markdown, shown without HTML. Images are never loaded. Only http(s) links are clickable;
+  they open in a new tab, and the host is shown when the link text hides it.
+- **Control the browser** (switch "Let the agent control the browser", off at the start): the agent
+  gets a window of its own, marked like the AI window of MCP, without your logins. It lasts for this
+  conversation only: "New conversation" or closing the window ends it. It works only for an agent on
+  this computer (a loopback address), and from the next question on. "New conversation" gives the agent
+  a new window and new cookies; the old window stays open for you, but the agent no longer has it.
+- **Hand over a tab**: "Hand over this tab" in the panel, or "Let the agent control this tab" in the
+  tab's menu, gives the agent that tab only, where it acts as you. "Take back" ends it. The bar and the
+  AI badge are the same as for MCP.
+- **Questions**: Ferrite asks you before the agent opens a page, clicks or types, whatever mode goose
+  runs in. The card names the element and the site, and shows the address or the text typed. Choose
+  Deny (focused), Allow once, or Allow for this conversation. The last covers one kind (opening pages,
+  or clicking and typing) in the agent's own window, or on one site in one handed-over tab; the panel
+  shows what is allowed, and "Ask again" takes it back. No answer within
+  4 minutes means denied. If the element or the site changed while you decided, nothing is done. An
+  element covered by another is not clicked.
+- **Without questions**: Settings > AI agent > "What it may do without asking" has "Nothing, always ask"
+  (the default), "Open pages, click and type" and "Everything, also system tools". It holds for all
+  conversations, also in tabs you hand over, and the panel says so. Nobody then checks what the agent
+  does before it happens, also when a page has tricked it. Stop works, and what is closed to the agent
+  stays closed. If goose itself runs in mode `auto` (`agent.toml`), it never asks about system tools.
+- Reading (snapshot, screenshot, list tabs), waiting and closing are not asked about, nor back, forward
+  and reload in the agent's own window (in a tab you handed over they are). Text is redacted by the same rules as a shared page. Screenshots cannot be redacted.
+- **Stop** denies what is waiting and refuses calls that arrive late, also after the next question.
+  The tools work only while a question is being answered. If the connection to goose is lost, the
+  conversation is over and the switch is off again.
+- The agent never changes which of your tabs is in front, and does not take the keyboard from you.
+- The agent has the tools of Ferrite's MCP server, less `evaluate`. Settings, internal pages, downloads,
+  permissions and Proton Pass stay closed to AI-controlled tabs, as with MCP. Nor can a tab that such a
+  page opened download anything, until you go somewhere else in it.
+
+## Extensions
+
+Standard Ferrite runs Chrome extensions from the Chrome Web Store, with Chromium's own install and
+permission dialogs. The limits are listed in [docs/STATUS.md](docs/STATUS.md).
+
+- **Install**: open the [Chrome Web Store](https://chromewebstore.google.com/category/extensions) in an
+  ordinary tab and click "Add to Chrome". Installs last after a restart and update
+  themselves (an extension that is running gets the new version at the next start).
+- **Toolbar**: a puzzle-piece button appears when at least one extension is installed. It lists the
+  extensions, with their icons and badges where they have them; choosing one opens its popup over the page.
+  An extension without a popup gets the click instead. The menu also has "Manage extensions" and
+  "Chrome Web Store".
+- **Page menu**: the extensions' entries appear in the page's right-click menu.
+- **Popup**: closes with Esc, a click elsewhere, or when the window changes size. At most 800 x 600.
+- **Manage**: the main menu item "Extensions" (or typing `chrome://extensions`) opens a small window with
+  Chromium's extension page. Extensions are turned off, removed and given site access there. Links and
+  options pages open as tabs.
+- **Where**: normal windows of the standard edition only. Not in private windows, AI windows, workspaces
+  with their own logins, Ferrite-mcp or Android. `--disable-extensions` starts Ferrite without them.
+- **Access**: an extension with access to all sites can read and change every page in normal windows, as
+  in Chrome, including pages an AI works in. Decide at install. Extension pages cannot reach `ferrite://`
+  pages or the JSON API.
+- **AI**: an AI cannot install extensions, because AI-controlled tabs may not open the Chrome Web Store.
+- **Earlier versions** (0.6.1 and older) could install from the Web Store too, but showed no list and had no
+  way to turn off or remove an extension. Open "Extensions" once after updating and check the list.
+- **Tested**: Dark Reader, uBlock Origin Lite, SponsorBlock, Bitwarden and Proton Pass (start, popup,
+  menus). Signing in and filling with Bitwarden or Proton Pass is not tested.
+
+Not supported yet: side panels, `captureVisibleTab`. Keyboard shortcuts of extensions and Wayland are not
+tested.
+
+## Workspaces and tab groups
+
+A workspace is a set of tabs with its own name and colour, for example Work, School or Private. A window
+shows the tabs of one workspace at a time; Ctrl+Alt+1 to Ctrl+Alt+9 switch to the first nine.
+
+- A workspace can have **its own logins**: its own cookies and storage, so two accounts on one site can be
+  open at once. Its tabs have no extensions.
+- Moving a tab into or out of such a workspace reloads it and loses its back and forward history.
+- Tab groups have a name and a colour and can be collapsed.
+- Workspaces and groups are kept in `workspaces.json` in the profile. Standard edition, normal windows only.
+
+## Sync
+
+Bookmarks, history (the last 90 days, at most 5000 entries), open tabs and some settings follow you between
+Ferrite on computers and Ferrite for Android, and a page can be sent to another device. Settings > Sync.
+
+- **Pairing**: "Add a device" shows a QR code and its text. On the other device, scan the code or paste the
+  text. The code is valid for 5 minutes and for one device.
+- **No account, no server**: devices connect directly over the home network. The traffic between them is
+  encrypted, and the keys stay on the devices.
+- **Off until a device is paired.** On a computer, TCP and UDP port 47653 must be allowed through the
+  firewall.
+- Private and AI windows never sync. History from workspaces with their own logins syncs; their open tabs
+  do not. Clearing or deleting history on one device removes it on the others.
+- Each device chooses what it syncs. With History off, history is neither kept for sync, sent nor received.
+- Two devices whose clocks differ by more than an hour do not connect.
+- A paired device is trusted: it can change and delete your bookmarks and history on all devices and change the
+  shared settings (Ferrite says so when the search engine, home page or ad blocking changes). Pair only
+  your own devices, and remove a lost one on every device it was paired with.
+- The profile database (`ferrite.sqlite`) is upgraded to version 2. An older Ferrite cannot read it
+  afterwards.
+- Design and protocol: [docs/SYNC.md](docs/SYNC.md).
+
+## Reader view, spelling, zoom and languages
+
+- **Reader view** (F9, Ctrl+Alt+R, the address bar button or the menu) shows the article of a page that
+  looks like one. Not in Ferrite-mcp.
+- **Spell checking** is on in Settings > Languages, for the languages you choose. The checking happens on
+  this computer. Each dictionary is downloaded from Google's servers (redirector.gvt1.com) the first time
+  its language is turned on.
+- **Zoom** is remembered per site and shown in the address bar. Settings > Appearance has the default zoom,
+  which applies after a restart.
+- **Languages**: Settings > Appearance > Language, system, English or Swedish, from the next start. Chromium's
+  menus and dialogs follow it, and websites get the matching language preference. Text for AI clients and
+  the log stays in English.
 
 ## Controlling Ferrite from an AI (MCP)
 
@@ -80,9 +229,11 @@ How it works and what it can do:
   with a random id per response, and password field values are never included. Clients and models
   should treat it as data, not instructions (prompt injection is the main risk of letting an AI browse).
 - **Transport**: MCP on stdio to `ferrite-mcp`, which talks to the browser over a Unix socket in the
-  profile directory (`mcp.sock`, mode 0600, same user only). There is no TCP or HTTP listener, so web
-  pages cannot reach it. Set `FERRITE_MCP_SOCKET` (for both programs) to use another path if the default
-  is too long for a Unix socket. The AppImage runs from a temporary mount: use the `.deb` or a bundle
+  profile directory (`mcp.sock`, mode 0600, same user only). For the MCP setting there is no TCP or HTTP
+  listener, so web pages cannot reach it. Agent control in the panel uses a local HTTP listener on
+  127.0.0.1, with a secret token, from when it is turned on until the conversation ends (see "Asking the
+  system's agent"). Set `FERRITE_MCP_SOCKET` (for both programs) to use another path if the default is too
+  long for a Unix socket. The AppImage runs from a temporary mount: use the `.deb` or a bundle
   for a stable `ferrite-mcp` path.
 - **Protocol**: current MCP revision 2026-07-28 (stateless, `server/discover`) and the handshake-based
   revisions 2025-11-25 down to 2024-11-05. Tools only.
@@ -104,12 +255,14 @@ released as `ferrite-mcp-v<version>`). It is meant to be used only by AI clients
   update channel, so it installs and runs next to Ferrite. It is not registered as a web browser.
 - The limits above still hold: no `ferrite://` pages, private windows, downloads, permission prompts or
   Proton Pass for the AI.
+- No extensions, reader view, sync, workspaces or tab groups.
 
 ## Android
 
 [android/](android/README.md) is Ferrite for Android: a browser on Android System WebView with the
 same ad blocking (adblock-rust, EasyList/EasyPrivacy, uBlock Origin scriptlets), tabs, bookmarks, history
-and downloads. One APK, no Proton Pass, no extensions. CI: `.github/workflows/ferrite-android.yml`.
+and downloads. Sync with the computer, sending pages, video zoom, background play, picture-in-picture
+and Swedish are in it too. One APK, no Proton Pass, no extensions. CI: `.github/workflows/ferrite-android.yml`.
 
 ## Lodestone alpha
 
@@ -223,11 +376,12 @@ On Linux and Windows, `Ctrl` is the modifier. On macOS, `Cmd` is used.
 | Back / forward | `Alt+Left` / `Alt+Right` |
 | Home | `Alt+Home` |
 | Reload | `Ctrl+R`, `F5` |
-| Hard reload | `Ctrl+Shift+R`, `Shift+F5` |
+| Hard reload | `Ctrl+Shift+R`, `Shift+F5`, `Ctrl+F5` |
 | Next tab | `Ctrl+Tab`, `Ctrl+PgDn` |
 | Previous tab | `Ctrl+Shift+Tab`, `Ctrl+PgUp` |
 | Select tab 1-8 | `Ctrl+1` ... `Ctrl+8` |
 | Last tab | `Ctrl+9` |
+| Switch workspace 1-9 | `Ctrl+Alt+1` ... `Ctrl+Alt+9` |
 | Find in page | `Ctrl+F` |
 | Next / previous match | `Ctrl+G`, `F3` / `Ctrl+Shift+G`, `Shift+F3` |
 | Close find bar | `Esc` |
@@ -237,10 +391,12 @@ On Linux and Windows, `Ctrl` is the modifier. On macOS, `Cmd` is used.
 | Downloads | `Ctrl+J` |
 | History | `Ctrl+H` |
 | Zoom in / out / reset | `Ctrl+Plus` / `Ctrl+Minus` / `Ctrl+0` |
-| Fullscreen | `F11` |
-| Developer tools | `F12`, `Ctrl+Shift+I` |
+| Reader view | `F9`, `Ctrl+Alt+R` |
+| Fullscreen | `F11` (`Esc` leaves a page's full screen) |
+| Developer tools | `F12`, `Ctrl+Shift+I`, `Ctrl+Shift+J` |
 | View source | `Ctrl+U` |
 | Print | `Ctrl+P` |
+| Ask the agent (panel, only on LFS systems with `agent.toml`) | `Ctrl+Shift+A` |
 | Quit | `Ctrl+Shift+Q` |
 
 ## Packages (.deb / AppImage)
@@ -281,6 +437,8 @@ Each profile has its own directory. The default data directory is
     ferrite.sqlite    history, bookmarks, site permissions, downloads list
     settings.json     browser settings
     session.json      open windows and tabs, written continuously
+    workspaces.json   workspaces and tab groups
+    sync/             sync: device keys, paired devices, replica (see docs/SYNC.md)
 ```
 
 - Private windows keep history, downloads and permissions in an in-memory
@@ -294,7 +452,7 @@ Each profile has its own directory. The default data directory is
 ## Project layout
 
 ```
-Cargo.toml            workspace (members: core, app, mcp)
+Cargo.toml            workspace (members: core, app, mcp, sync)
 core/                 ferrite-core: pure Rust, no CEF
   src/db.rs           SQLite access (rusqlite, bundled)
   src/history.rs, bookmarks.rs, permissions.rs, downloads.rs
@@ -305,6 +463,8 @@ core/                 ferrite-core: pure Rust, no CEF
   src/closed_tabs.rs  closed-tab stack (25 per window)
   src/profile.rs      profile directory layout
   src/blocker.rs      ad and tracker blocking (adblock crate; off by default)
+  src/agent/          system AI agent: ACP over WebSocket (acp.rs, link.rs), prompts and
+                      redaction (question.rs, redact.rs), setup from agent.toml (setup.rs), chat state (chat.rs)
   settings JSON and the keyboard shortcut table are also in core/src
 app/                  the `ferrite` binary: CEF integration
   src/main.rs         command line and startup
@@ -315,6 +475,9 @@ mcp/                  ferrite-mcp: MCP bridge binary (stdio) and the protocol/po
                       browser shares (JSON-RPC, tool catalogue, URL and tab policy)
 ui/                   browser UI: chrome.html/css/js, settings, history,
                       bookmarks, downloads, newtab, about pages
+sync/                 ferrite-sync: pairing, encryption, replica and protocol between devices;
+                      no CEF, no SQLite (see docs/SYNC.md)
+resources/            adblock/ (uBO scriptlets), media/ (video zoom), i18n/ (sv.json, Swedish texts)
 scripts/              setup-cef.sh, run.sh, bundle.sh
 lodestone-alpha/      the separate Lodestone alpha download (build, launcher, smoke test)
 docs/                 ARCHITECTURE.md, STATUS.md, ENGINE_UPDATES.md, NOTES-plume.md
@@ -324,7 +487,7 @@ docs/                 ARCHITECTURE.md, STATUS.md, ENGINE_UPDATES.md, NOTES-plume
 
 ```sh
 export CEF_PATH=$HOME/.local/share/cef
-cargo test                       # 41 tests: 40 in core, 1 navigation-guard test in app
+cargo test --workspace           # unit and integration tests
 cargo fmt --all                  # format
 cargo clippy --all-targets       # lint (clean at the time of writing)
 FERRITE_UI_DIR=$PWD/ui scripts/run.sh   # edit ui/ and reload without rebuilding

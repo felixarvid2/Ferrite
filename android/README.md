@@ -14,6 +14,7 @@ codecs come from the device, so there are no codec variants.
 - Bookmarks and history (SQLite) with search, a native new-tab page with top sites, dark theme
   following the system (WebView algorithmic darkening).
 - Ad and tracker blocking like the desktop browser (see below).
+- Sync with the desktop browser on the home network, and sending pages between devices (see "Sync" below).
 - Video: pinch a fullscreen video to zoom it (see "Video zoom" below); background play with a media
   notification; picture-in-picture (see "Background play and picture-in-picture").
 - Update check: once a day (setting, default on) the app asks the GitHub releases API for the
@@ -52,6 +53,32 @@ Same design as the desktop (`core/src/blocker.rs`, `app/src/browser/inject.rs`):
 - Scriptlets/CSS: `WebViewCompat.addDocumentStartJavaScript` (feature `DOCUMENT_START_SCRIPT`) registers the
   host-guarded script for the target origin before each navigation (own loads, `shouldOverrideUrlLoading`,
   page start); the previous handler is removed. The emulator test checks that it runs before the page's inline scripts.
+
+## Sync
+
+The engine is the workspace crate `sync/` (`ferrite-sync`); the design and protocol are in `docs/SYNC.md`.
+`rust/src/sync.rs` puts a JSON interface around it, `rust/src/sync_api.rs` is its JNI, and
+`app/src/main/kotlin/se/ferrite/browser/sync/` is the app side.
+
+- Settings > Sync: scan the computer's QR code (or paste the text), see and remove devices, choose what is
+  synced, "Sync now". The menu has "Send to device" and "Tabs from other devices" once a device is paired.
+- The engine runs while a screen of Ferrite is visible (and 30 s after), and only when a device is paired.
+  A page received then opens as a background tab. A toast tells when another device changed the search
+  engine, homepage or ad blocking.
+- "Receive pages in the background" (off by default) is a JobScheduler job about every 15 minutes on an
+  unmetered network that connects for at most 20 s and shows received pages as notifications.
+- Shared settings on Android: search engine, homepage, ad blocking and its site exceptions. The other shared
+  settings do not exist here and are passed on untouched.
+- Clearing the browsing history here also removes those entries from the other devices (it is synced data).
+- Nothing of the app is backed up or transferred to a new phone (`res/xml/data_extraction_rules.xml`), so
+  the sync keys are never copied.
+- A page received in the background opens as a background tab, loaded when first shown. A dismissed
+  notification loses that page. At most 50 pages wait (`MAX_PENDING` in `SyncManager.kt`).
+- Not tested yet: scanning the QR code with a phone camera, pairing on a real home network, and background
+  receive on a real phone. The CI emulator pairs with a test computer over the real protocol.
+- Permissions: the camera is asked for only when scanning. No local network permission is needed with
+  targetSdk 35; a move to targetSdk 37 needs `ACCESS_LOCAL_NETWORK` to be declared and asked for.
+  No Wi-Fi multicast lock is taken: the phone broadcasts and the computer answers it directly.
 
 ## Video zoom
 
@@ -92,7 +119,7 @@ notification, which the user can close; the setting turns it off.
 ## Limits (differences from desktop Ferrite)
 
 - WebView, not CEF: the Chromium version is whatever the device's WebView provider has; no extensions,
-  no Chromium UI features (no password manager, no sync), no Proton Pass.
+  no Chromium UI features (no password manager), no Proton Pass.
 - `WebResourceRequest` does not give the resource type; it is guessed from the file extension and `Accept`
   header (unknown = `other`), so rules that need `$xhr`/`$script` on extension-less URLs may not match.
 - No `$removeparam`, redirect rules, procedural cosmetic filters or generic class/id hiding (as on the desktop).
@@ -116,12 +143,22 @@ cd .. && ./gradlew testDebugUnitTest assembleRelease
 
 Without the `.so` files the app still builds and runs, with ad blocking reported as unavailable.
 `cargo check --target aarch64-linux-android` in `rust/` type-checks the library without an NDK.
-Emulator test: `./gradlew connectedDebugAndroidTest` (needs a device/emulator).
+Emulator test: `./gradlew connectedDebugAndroidTest` (needs a device/emulator). The sync test is skipped
+there; `ci/emulator-test.sh` (after `cargo build --release --example sync_peer` in `rust/`) runs the tests
+with a sync peer on the computer that runs the emulator.
+
+## Languages
+
+English and Swedish. Every text comes from `res/values/strings.xml`, with the same names in
+`res/values-sv/`; texts that stay the same in all languages are `translatable="false"`. Lint stops the
+build on a missing or extra translation and on text written into a layout; `LocalizationTest` checks
+`res/xml`, which lint does not. A new language needs its `values-*` folder and a line in
+`res/xml/locales_config.xml` (Android 13+: the app's own language setting).
 
 ## CI and releases
 
 `.github/workflows/ferrite-android.yml` runs on pushes and pull requests touching `android/**`,
-`resources/adblock/**` or the workflow: Rust fmt/clippy/tests, the NDK build, Kotlin unit tests, the
+`resources/adblock/**`, `sync/**`, the root `Cargo.toml` or the workflow: Rust fmt/clippy/tests, the NDK build, Kotlin unit tests, the
 release APK, and an emulator smoke test (API 34, x86_64, the image without Google Play services). **It publishes only** when started manually
 (Actions > ferrite-android > Run workflow) with `publish` ticked: it creates the GitHub release
 `ferrite-v<ferriteVersion>` (version in `gradle.properties`, kept equal to the desktop version; the APK is added to the existing desktop release, which is created if missing) with `Ferrite-<version>.apk`, `Ferrite-<version>.apk.sha256`
@@ -147,5 +184,5 @@ Without the secrets the workflow signs with a key generated in the job and print
 
 ## Licences
 
-Ferrite: MIT. adblock-rust: MPL-2.0. uBlock Origin scriptlets: GPL-3.0 (shipped as a data asset with
+Ferrite: MIT. adblock-rust: MPL-2.0. ZXing and zxing-android-embedded (QR scanning): Apache-2.0. uBlock Origin scriptlets: GPL-3.0 (shipped as a data asset with
 `LICENSE-uBlock-Origin.txt`, shown under Settings > About). EasyList/EasyPrivacy are downloaded at runtime.

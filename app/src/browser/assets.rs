@@ -15,6 +15,13 @@ ui_files!(
     "chrome.html",
     "chrome.css",
     "chrome.js",
+    "agent.html",
+    "agent.css",
+    "agent.js",
+    "suggest.html",
+    "suggest.css",
+    "suggest.js",
+    "reader.css",
     "common.css",
     "common.js",
     "firefox-common.css",
@@ -60,13 +67,28 @@ pub fn mime_for(name: &str) -> &'static str {
 /// `common.css` and `chrome.css`, followed by the colour themes. Ferrite-mcp
 /// keeps the Kladd look.
 pub fn get(name: &str) -> Option<Vec<u8>> {
+    if name == "i18n.js" {
+        return Some(ferrite_core::i18n::script().into_bytes());
+    }
     let mut bytes = raw(name)?;
+    if name.ends_with(".html") {
+        if let Ok(page) = std::str::from_utf8(&bytes) {
+            bytes = ferrite_core::i18n::html(page).into_bytes();
+        }
+    }
     if !ferrite_mcp::edition::MCP_EDITION {
         match name {
             "common.css" => {
                 append(&mut bytes, raw("firefox-common.css"));
                 append(&mut bytes, Some(ColorTheme::css_vars().into_bytes()));
                 append(&mut bytes, raw("color-themes-common.css"));
+            }
+            "suggest.css" => {
+                // The strip's colours first, then the list's own rules.
+                let mut all = get("chrome.css")?;
+                all.push(b'\n');
+                all.extend_from_slice(&bytes);
+                bytes = all;
             }
             "chrome.css" => {
                 append(&mut bytes, raw("firefox-chrome.css"));

@@ -2,10 +2,13 @@
 //! work to the browser state with [`later`]; only decisions CEF needs
 //! synchronously are made inline.
 
-use super::{commands, downloads, later, permissions, scheme, tabs, window, BrowserRef, State};
+use super::{
+    commands, downloads, later, permissions, reader, scheme, tabs, window, zoom, BrowserRef, State,
+};
 use crate::engine::{from_userfree, opt_str};
 use cef::*;
 use ferrite_core::commands::{is_escape, match_shortcut};
+use ferrite_core::i18n::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Send `DNT: 1` and `Sec-GPC: 1` with every request (privacy setting).
@@ -157,6 +160,13 @@ pub enum ClientKind {
     Content,
     /// The privileged browser UI strip.
     Ui,
+    /// The popup of a Chrome extension (see `extensions.rs`).
+    Extension,
+    /// The window with Chromium's own `chrome://extensions`.
+    Manager,
+    /// A window that Chromium made by itself, because an extension opened a
+    /// page while no popup was there to pass it on. Its page moves to a tab.
+    Stray,
 }
 
 pub fn make_client(kind: ClientKind) -> Client {
@@ -208,7 +218,8 @@ wrap_client! {
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             match self.kind {
-                ClientKind::Ui => Some(UiContextMenu::new()),
+                ClientKind::Ui | ClientKind::Extension => Some(UiContextMenu::new()),
+                ClientKind::Manager | ClientKind::Stray => None,
                 ClientKind::Content => Some(super::context_menu::make_handler()),
             }
         }
@@ -222,7 +233,39 @@ wrap_client! {
             (self.kind == ClientKind::Ui).then(UiDrag::new)
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(permissions::make_handler(self.kind == ClientKind::Ui))
+            Some(permissions::make_handler(self.kind != ClientKind::Content))
+        }
+        fn focus_handler(&self) -> Option<FocusHandler> {
+            Some(FerriteFocus::new())
+        }
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            (self.kind == ClientKind::Content).then(FerriteDialogs::new)
+        }
+    }
+}
+
+wrap_jsdialog_handler! {
+    struct FerriteDialogs;
+
+    impl JsdialogHandler {
+        /// "Leave site?": Chromium's own dialog answers for a single tab. A
+        /// closing window has been asked about as a whole (see `confirm`).
+        fn on_before_unload_dialog(&self, browser: Option<&mut Browser>, _message_text: Option<&CefString>, _is_reload: ::std::os::raw::c_int, callback: Option<&mut JsdialogCallback>) -> ::std::os::raw::c_int {
+            let id = id_of(&browser);
+            // (A tab that is gone went with its window.)
+            let asked = super::with_state(|s| {
+                s.tab_of_browser(id)
+                    .and_then(|t| s.tabs.get(&t))
+                    .and_then(|t| s.windows.get(&t.win))
+                    .is_none_or(|w| w.close_approved || w.closing)
+            });
+            match (asked, callback) {
+                (Some(true), Some(callback)) => {
+                    callback.cont(1, None);
+                    1
+                }
+                _ => 0,
+            }
         }
     }
 }
@@ -245,13 +288,28 @@ wrap_display_handler! {
                 super::inject::committed(&mut b, &url);
             }
             with_tab(id_of(&browser), move |s, tab| {
+                // In reader view the tab keeps the page's own address.
+                let shown = reader::shown_at(&url, tab);
+                let url = shown.as_ref().map_or(url, |(_, original)| original.clone());
+                let token = shown.map(|(token, _)| token);
                 if let Some(t) = s.tabs.get_mut(&tab) {
                     if t.url != url {
                         t.favicon = None;
                         t.cert_error = false;
                         t.secure = None;
+                        t.readerable = false;
                     }
-                    t.url = url;
+                    t.url = url.clone();
+                    t.reader = token;
+                }
+                if s.tabs.get(&tab).is_some_and(|t| t.reader.is_some()) {
+                    reader::apply_look(s, tab);
+                } else {
+                    zoom::committed(s, tab, &url);
+                    // Pages that change their address without loading.
+                    crate::engine::post_local_delayed(1500, move || {
+                        super::with_state(|s| reader::check(s, tab));
+                    });
                 }
                 super::mcp::auto_grant(s, tab);
                 tab_changed(s, tab);
@@ -270,9 +328,9 @@ wrap_display_handler! {
             with_tab(id_of(&browser), move |s, tab| {
                 let Some(t) = s.tabs.get_mut(&tab) else { return };
                 t.title = title.clone();
-                let (url, win) = (t.url.clone(), t.win);
+                let (url, win, reading) = (t.url.clone(), t.win, t.reader.is_some());
                 tab_changed(s, tab);
-                if !title.is_empty() {
+                if !title.is_empty() && !reading {
                     let _ = s.db_for(win).update_title(&url, &title);
                 }
             });
@@ -285,7 +343,7 @@ wrap_display_handler! {
             let icon = icon_urls.and_then(|l| crate::engine::read_string_list(l).into_iter().next());
             tracing::trace!("favicon {icon:?}");
             with_tab(id_of(&browser), move |s, tab| {
-                if let Some(t) = s.tabs.get_mut(&tab) {
+                if let Some(t) = s.tabs.get_mut(&tab).filter(|t| t.reader.is_none()) {
                     t.favicon = icon;
                 }
                 tab_changed(s, tab);
@@ -302,6 +360,13 @@ wrap_display_handler! {
                     window::set_html_fullscreen(s, win, fullscreen != 0);
                 }
             });
+        }
+
+        fn on_auto_resize(&self, browser: Option<&mut Browser>, new_size: Option<&Size>) -> ::std::os::raw::c_int {
+            let (ClientKind::Extension, Some(size)) = (self.kind, new_size.cloned()) else { return 0 };
+            let browser_id = id_of(&browser);
+            later(move |s| super::extensions::resized(s, browser_id, size));
+            1
         }
 
         fn on_loading_progress_change(&self, browser: Option<&mut Browser>, progress: f64) {
@@ -342,6 +407,52 @@ wrap_display_handler! {
     }
 }
 
+wrap_focus_handler! {
+    struct FerriteFocus;
+
+    impl FocusHandler {
+        // A new browser takes the keyboard when its page loads; the address
+        // bar's list must not.
+        fn on_set_focus(&self, browser: Option<&mut Browser>, _source: FocusSource) -> ::std::os::raw::c_int {
+            let mut browser = browser.cloned();
+            let list = browser_view_get_for_browser(browser.as_mut())
+                .is_some_and(|view| View::from(&view).id() == super::suggest::VIEW_ID);
+            i32::from(list)
+        }
+
+        fn on_got_focus(&self, browser: Option<&mut Browser>) {
+            let browser_id = id_of(&browser);
+            later(move |s| {
+                super::extensions::focus_moved(s, browser_id);
+                // Into a page: the address bar's list is done with.
+                if let (Some(_), Some(win)) = (s.tab_of_browser(browser_id), s.win_of_browser(browser_id)) {
+                    super::suggest::dismiss(s, win);
+                }
+            });
+        }
+    }
+}
+
+/// May this key reach the window with the extensions? Chromium's shortcuts for
+/// new windows, files, DevTools and so on would open windows of its own.
+fn manager_key(key: i32, modifiers: u32) -> bool {
+    const CTRL: u32 = sys::cef_event_flags_t::EVENTFLAG_CONTROL_DOWN.0;
+    const ALT: u32 = sys::cef_event_flags_t::EVENTFLAG_ALT_DOWN.0;
+    const SHIFT: u32 = sys::cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0;
+    let function_key = (0x70..=0x87).contains(&key);
+    if function_key {
+        return key == 0x74 || (key == 0x73 && modifiers & ALT != 0); // F5, Alt+F4
+    }
+    if modifiers & CTRL == 0 {
+        return !(key == 0x1B && modifiers & SHIFT != 0); // the task manager
+    }
+    // Zoom, the keys for editing and moving, reload and close.
+    let letter = u8::try_from(key).is_ok_and(|k| b"ACFRVWXZ0".contains(&k));
+    let other = matches!(key, 0x08 | 0x09 | 0x0D | 0x10..=0x12 | 0x21..=0x28 | 0x2E)
+        || matches!(key, 0x6B | 0x6D | 0xBB | 0xBD);
+    letter && modifiers & SHIFT == 0 || other
+}
+
 wrap_life_span_handler! {
     struct FerriteLifeSpan {
         kind: ClientKind,
@@ -350,7 +461,7 @@ wrap_life_span_handler! {
     impl LifeSpanHandler {
         fn on_before_popup(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
@@ -364,8 +475,21 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
+            let url = opt_str(target_url);
+            match self.kind {
+                ClientKind::Extension => {
+                    let browser_id = id_of(&browser);
+                    later(move |s| super::extensions::open_link(s, browser_id, &url));
+                    return 1;
+                }
+                ClientKind::Manager | ClientKind::Stray => {
+                    later(move |s| super::extensions::manager_link(s, &url));
+                    return 1;
+                }
+                ClientKind::Ui | ClientKind::Content => {}
+            }
             // The UI never opens popups; pages may not pop up internal pages.
-            if self.kind == ClientKind::Ui || scheme::is_internal(&opt_str(target_url)) {
+            if self.kind == ClientKind::Ui || scheme::is_internal(&url) || reader::is_reader(&url) {
                 return 1;
             }
             tabs::PENDING_POPUP_DISPOSITION.with(|p| p.set(Some(target_disposition)));
@@ -376,16 +500,26 @@ wrap_life_span_handler! {
             0
         }
 
-        fn on_after_created(&self, _browser: Option<&mut Browser>) {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            super::extension_hub::number(id_of(&browser));
             later(|s| s.live_browsers += 1);
+            if let (ClientKind::Stray, Some(browser)) = (self.kind, browser.cloned()) {
+                super::extensions::stray(browser);
+            }
         }
 
         fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
             // Closing a tab must not close the window: take the BrowserView
             // out of the hierarchy, which completes the browser close.
             let browser_id = id_of(&browser);
+            if matches!(self.kind, ClientKind::Manager | ClientKind::Stray) {
+                return 0; // it is all there is in its window
+            }
+            let popup = self.kind == ClientKind::Extension;
             later(move |s| {
-                if let Some(tab) = s.tab_of_browser(browser_id) {
+                if popup {
+                    super::extensions::detach(s, browser_id);
+                } else if let Some(tab) = s.tab_of_browser(browser_id) {
                     tabs::detach_view(s, tab);
                 }
             });
@@ -396,6 +530,7 @@ wrap_life_span_handler! {
             let browser_id = id_of(&browser);
             super::inject::closed(browser_id);
             super::mcp::browser_gone(browser_id);
+            super::extensions::closed(browser_id);
             if let Ok(mut g) = BLOCKED.lock() {
                 if let Some(m) = g.as_mut() {
                     m.remove(&browser_id);
@@ -447,6 +582,12 @@ wrap_load_handler! {
             });
         }
 
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if self.kind == ClientKind::Content && frame.is_some_and(|f| f.is_main() != 0) {
+                with_tab(id_of(&browser), super::extension_hub::page_changed);
+            }
+        }
+
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 {
@@ -457,10 +598,16 @@ wrap_load_handler! {
                     tabs::deferred_start(&mut b);
                 }
             }
+            if self.kind == ClientKind::Extension {
+                let browser_id = id_of(&browser);
+                later(move |s| super::extensions::loaded(s, browser_id));
+                return;
+            }
             if self.kind == ClientKind::Ui {
                 let browser_id = id_of(&browser);
                 later(move |s| {
-                    if let Some(win) = s.win_of_browser(browser_id) {
+                    // (The agent's panel asks for its state itself.)
+                    if let Some(BrowserRef::Ui(win)) = s.browsers.get(&browser_id).copied() {
                         ui_loaded(s, win);
                     }
                 });
@@ -470,10 +617,20 @@ wrap_load_handler! {
             with_tab(id_of(&browser), move |s, tab| {
                 let Some(t) = s.tabs.get(&tab) else { return };
                 let (win, title) = (t.win, t.title.clone());
+                if reader::is_reader(&url) {
+                    if let Some(t) = s.tabs.get_mut(&tab) {
+                        t.secure = None;
+                    }
+                    reader::apply_look(s, tab);
+                    zoom::refresh(s);
+                    tab_changed(s, tab);
+                    return;
+                }
                 if http_status_code < 400 && !s.is_ephemeral(win) {
                     if let Err(err) = s.db.record_visit(&url, &title, ferrite_core::now_ms()) {
                         tracing::warn!("recording history failed: {err:#}");
                     }
+                    super::sync::changed(s);
                 }
                 let secure = s
                     .tabs
@@ -485,11 +642,8 @@ wrap_load_handler! {
                 if let Some(t) = s.tabs.get_mut(&tab) {
                     t.secure = if t.url.starts_with("https:") { secure } else { None };
                 }
-                if let Some(zoom) = s.tabs.get(&tab).and_then(|t| t.host()).map(|h| h.zoom_level()) {
-                    if let Some(t) = s.tabs.get_mut(&tab) {
-                        t.zoom_percent = commands::zoom_percent(zoom);
-                    }
-                }
+                zoom::refresh(s);
+                reader::check(s, tab);
                 tab_changed(s, tab);
             });
         }
@@ -503,6 +657,7 @@ fn ui_loaded(s: &mut State, win: super::WinId) {
     };
     w.ui_ready = true;
     let focus = std::mem::take(&mut w.pending_focus_omnibox);
+    super::extension_hub::toolbar_loaded(s, win);
     s.mark_dirty(win);
     if focus {
         tabs::focus_omnibox(s, win);
@@ -528,12 +683,36 @@ wrap_request_handler! {
             let current = from_userfree(&frame.url());
             let is_main = frame.is_main() != 0;
             if self.kind == ClientKind::Ui {
-                // The UI strip only ever shows its own page.
-                let ok = target.starts_with(window::UI_URL);
+                // Ferrite's own views only ever show their own page.
+                let ok = target.starts_with(window::UI_URL)
+                    || target == window::AGENT_URL
+                    || target == super::suggest::URL;
                 if !ok {
                     tracing::warn!("blocked UI navigation to {target}");
                 }
                 return (!ok) as i32;
+            }
+            let extensions_page = target.starts_with("chrome://extensions");
+            match self.kind {
+                ClientKind::Extension if is_main => {
+                    return !super::extensions::popup_navigation(id_of(&browser), &target) as i32;
+                }
+                ClientKind::Manager if is_main => {
+                    if !extensions_page {
+                        later(move |s| super::extensions::manager_link(s, &target));
+                    }
+                    return !extensions_page as i32;
+                }
+                ClientKind::Stray if is_main => {
+                    if let Some(browser) = browser.cloned() {
+                        super::extensions::stray_page(browser, target);
+                    }
+                    return 1;
+                }
+                _ => {}
+            }
+            if !is_main && reader::is_reader(&target) {
+                return 1;
             }
             if !scheme::navigation_allowed(&current, &target, is_main) {
                 tracing::warn!("blocked navigation from {current:?} to internal page {target}");
@@ -541,6 +720,21 @@ wrap_request_handler! {
             }
             if is_main && !super::mcp::navigation_ok(id_of(&browser), &target) {
                 tracing::warn!("blocked navigation of an AI-controlled tab to {target}");
+                return 1;
+            }
+            // What is installed from the store would run in that workspace's
+            // own profile, where extensions have no place.
+            if is_main
+                && ferrite_mcp::policy::is_store_url(&target)
+                && browser.as_deref().is_some_and(super::workspaces::is_own_context)
+            {
+                let id = id_of(&browser);
+                later(move |s| {
+                    if let Some(win) = s.win_of_browser(id) {
+                        let text = tr("Extensions are not available in workspaces with their own logins");
+                        s.ui_call(win, "toast", &serde_json::json!(text));
+                    }
+                });
                 return 1;
             }
             if let (true, Some(browser)) = (is_main, browser) {
@@ -563,8 +757,20 @@ wrap_request_handler! {
         ) -> ::std::os::raw::c_int {
             // Middle/ctrl-click on links.
             let url = opt_str(target_url);
-            if self.kind == ClientKind::Ui || scheme::is_internal(&url) {
+            if self.kind == ClientKind::Ui || scheme::is_internal(&url) || reader::is_reader(&url) {
                 return 1;
+            }
+            match self.kind {
+                ClientKind::Extension => {
+                    let browser_id = id_of(&browser);
+                    later(move |s| super::extensions::open_link(s, browser_id, &url));
+                    return 1;
+                }
+                ClientKind::Manager | ClientKind::Stray => {
+                    later(move |s| super::extensions::manager_link(s, &url));
+                    return 1;
+                }
+                ClientKind::Ui | ClientKind::Content => {}
             }
             let background = if target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
                 true
@@ -574,11 +780,17 @@ wrap_request_handler! {
                 let browser_id = id_of(&browser);
                 later(move |s| {
                     let private = s.win_of_browser(browser_id).is_some_and(|w| s.is_private(w));
-                    let owned = s.tab_of_browser(browser_id).is_some_and(|t| s.ai_control(t) == ferrite_mcp::policy::Control::Own);
-                    let ai = owned && s.win_of_browser(browser_id).is_some_and(|w| s.windows.get(&w).is_some_and(|w| w.ai));
-                    let win = window::open_window(s, window::WindowInit { private, ai, ..window::WindowInit::normal(vec![url]) });
-                    if let (true, Some(win)) = (ai, win) {
-                        super::mcp::own_all_tabs(s, win);
+                    let ai = s.tab_of_browser(browser_id).and_then(|t| s.ai_owner(t));
+                    let opener = s.tab_of_browser(browser_id);
+                    let workspace = window::workspace_of(s, opener);
+                    let win = window::open_window(s, window::WindowInit { private, ai, workspace, ..window::WindowInit::normal(vec![url]) });
+                    if let (Some(who), Some(win)) = (ai, win) {
+                        super::mcp::own_all_tabs(s, who, win);
+                    }
+                    if let (Some(opener), Some(win)) = (opener, win) {
+                        for tab in s.windows.get(&win).map(|w| w.all_tabs()).unwrap_or_default() {
+                            super::mcp::opened_from(s, opener, tab);
+                        }
                     }
                 });
                 return 1;
@@ -587,8 +799,11 @@ wrap_request_handler! {
             };
             with_tab(id_of(&browser), move |s, opener| {
                 let Some(win) = s.tabs.get(&opener).map(|t| t.win) else { return };
-                let ai = s.ai_control(opener) == ferrite_mcp::policy::Control::Own;
-                tabs::new_tab(s, win, &url, tabs::NewTab { background, opener: Some(opener), ai, ..Default::default() });
+                let ai = s.ai_owner(opener);
+                let tab = tabs::new_tab(s, win, &url, tabs::NewTab { background, opener: Some(opener), ai, ..Default::default() });
+                if let Some(tab) = tab {
+                    super::mcp::opened_from(s, opener, tab);
+                }
             });
             1
         }
@@ -637,8 +852,13 @@ wrap_request_handler! {
         ) {
             tracing::warn!("render process terminated: {status:?} ({error_code})");
             let browser_id = id_of(&browser);
+            let host = browser.and_then(|b| b.host());
             later(move |s| match s.browsers.get(&browser_id).copied() {
                 Some(BrowserRef::Tab(tab)) => {
+                    let closing = s.tabs.get(&tab).and_then(|t| s.windows.get(&t.win)).is_none_or(|w| w.closing);
+                    if let (true, Some(host)) = (closing, host) {
+                        later(move |_| host.close_browser(1));
+                    }
                     if let Some(t) = s.tabs.get_mut(&tab) {
                         t.crashed = true;
                         t.loading = false;
@@ -651,7 +871,25 @@ wrap_request_handler! {
                         frame.load_url(Some(&crate::engine::cef_str(window::UI_URL)));
                     }
                 }
-                None => {}
+                Some(BrowserRef::Agent(win)) => {
+                    let browser = s.windows.get(&win).and_then(|w| w.agent.browser.clone());
+                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                        frame.load_url(Some(&crate::engine::cef_str(window::AGENT_URL)));
+                    }
+                }
+                Some(BrowserRef::Extension(_)) => super::extensions::close_popup(s),
+                Some(BrowserRef::Suggest(win)) => {
+                    let browser = s.windows.get(&win).and_then(|w| w.suggest.browser.clone());
+                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                        frame.load_url(Some(&crate::engine::cef_str(super::suggest::URL)));
+                    }
+                }
+                // Left over from a closed window (see `confirm::end_hung`).
+                None => {
+                    if let Some(host) = host {
+                        later(move |_| host.close_browser(1));
+                    }
+                }
             });
         }
     }
@@ -671,30 +909,81 @@ wrap_keyboard_handler! {
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(event) = event else { return 0 };
-            if event.type_ != KeyEventType::RAWKEYDOWN {
+            if event.type_ != KeyEventType::RAWKEYDOWN || self.kind == ClientKind::Stray {
                 return 0;
+            }
+            if self.kind == ClientKind::Manager {
+                return !manager_key(event.windows_key_code, event.modifiers) as i32;
             }
             let browser_id = id_of(&browser);
             tracing::trace!("key code={} mods={:#x}", event.windows_key_code, event.modifiers);
             if is_escape(event.windows_key_code, event.modifiers) {
-                // Close the find bar if it is open; otherwise the page gets Esc.
+                if self.kind == ClientKind::Extension {
+                    return 0; // see on_key_event
+                }
+                // Esc always leaves a page's full screen (CEF leaves that to us),
+                // and the page does not get the key.
+                if let Some(host) = browser.as_ref().and_then(|b| b.host()) {
+                    if self.kind != ClientKind::Ui && host.is_fullscreen() != 0 {
+                        host.exit_fullscreen(1);
+                        return 1;
+                    }
+                }
+                // Close the find bar if it is open, else leave reader view;
+                // otherwise the page gets Esc.
+                let content = self.kind == ClientKind::Content;
                 later(move |s| {
-                    if let Some(win) = s.win_of_browser(browser_id) {
+                    let Some(win) = s.win_of_browser(browser_id) else { return };
+                    let tab = s.tab_of_browser(browser_id).filter(|_| content);
+                    let finding = s
+                        .active_tab(win)
+                        .and_then(|t| s.tabs.get(&t))
+                        .is_some_and(|t| t.find.open);
+                    if finding {
                         commands::close_find_if_open(s, win);
+                    } else if let Some(tab) = tab {
+                        reader::leave(s, tab);
                     }
                 });
                 return 0;
             }
             let Some(command) = match_shortcut(event.windows_key_code, event.modifiers) else {
-                return 0;
+                let offered = matches!(self.kind, ClientKind::Content | ClientKind::Ui);
+                let (key, modifiers) = (event.windows_key_code, event.modifiers);
+                return (offered && super::extension_hub::key(browser_id, key, modifiers)) as i32;
             };
-            let _ = self.kind;
+            if let commands::Command::SelectWorkspace(i) = command {
+                let count = super::workspaces::COUNT.load(Ordering::Relaxed);
+                if count < 2 || i >= count {
+                    return 0; // no such workspace: the key belongs to the page
+                }
+            }
+            if command == commands::Command::AskAgent && !super::agent::here() {
+                return 0; // no agent: the key belongs to the page
+            }
             later(move |s| {
                 if let Some(win) = s.win_of_browser(browser_id) {
                     commands::exec(s, win, command);
                 }
             });
             1
+        }
+
+        /// Keys that the page did not use.
+        fn on_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut sys::XEvent>,
+        ) -> ::std::os::raw::c_int {
+            let Some(event) = event else { return 0 };
+            let close = self.kind == ClientKind::Extension
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && is_escape(event.windows_key_code, event.modifiers);
+            if close {
+                later(super::extensions::close_popup);
+            }
+            close as i32
         }
     }
 }
@@ -826,8 +1115,8 @@ wrap_drag_handler! {
             let browser_id = id_of(&browser);
             later(move |s| {
                 // Only the top strip defines the window's drag regions.
-                let from_side = s.windows.values().any(|w| w.side_browser.as_ref().is_some_and(|b| b.identifier() == browser_id));
-                if from_side {
+                let from_strip = s.windows.values().any(|w| w.ui_browser.as_ref().is_some_and(|b| b.identifier() == browser_id));
+                if !from_strip {
                     return;
                 }
                 if let Some(window) = s.win_of_browser(browser_id).and_then(|w| s.windows.get(&w)).and_then(|w| w.window.clone()) {

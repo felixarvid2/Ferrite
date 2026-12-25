@@ -16,6 +16,9 @@ mcp-edition = ["ferrite-core/mcp-edition", "ferrite-mcp/mcp-edition"]
 [dependencies]
 ferrite-core = { path = "../core" }
 ferrite-mcp = { path = "../mcp" }
+ferrite-sync = { path = "../sync" }
+# The pairing code as a picture (SVG only).
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 dirs.workspace = true
 # The CEF version is pinned exactly: every bump of this line is an engine
 # (Chromium) update, see docs/ENGINE_UPDATES.md.

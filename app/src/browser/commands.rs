@@ -1,13 +1,10 @@
 //! Executing browser commands (from shortcuts, menus and the UI).
 
-use super::{tabs, window, State, TabId, WinId, NEW_TAB_URL};
+use super::{reader, tabs, window, zoom as zoom_memory, State, TabId, WinId, NEW_TAB_URL};
 use crate::engine::{self, cef_str};
 use cef::*;
 pub use ferrite_core::commands::Command;
-
-pub fn zoom_percent(level: f64) -> u32 {
-    (1.2f64.powf(level) * 100.0).round() as u32
-}
+use ferrite_core::i18n::tr;
 
 /// Open an internal page, reusing a tab in this window that shows it.
 pub fn open_internal(s: &mut State, win: WinId, url: &str) {
@@ -73,17 +70,9 @@ pub fn zoom(s: &mut State, tab: TabId, command: ZoomCommand) {
     };
     host.zoom(command);
     // The new level is applied asynchronously.
-    engine::post_local_delayed(150, move || {
-        super::with_state(|s| {
-            let Some(t) = s.tabs.get_mut(&tab) else {
-                return;
-            };
-            if let Some(host) = t.host() {
-                t.zoom_percent = zoom_percent(host.zoom_level());
-            }
-            let win = t.win;
-            s.mark_dirty(win);
-        });
+    engine::post_local_delayed(150, || {
+        // All tabs of the site changed with it.
+        super::with_state(zoom_memory::refresh);
     });
 }
 
@@ -125,7 +114,15 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
             tabs::new_tab(s, win, NEW_TAB_URL, tabs::NewTab::foreground());
         }
         NewWindow => {
-            window::open_window(s, window::WindowInit::normal(vec![]));
+            // In the same workspace as the window it is opened from.
+            let workspace = window::workspace_of(s, active);
+            window::open_window(
+                s,
+                window::WindowInit {
+                    workspace,
+                    ..window::WindowInit::normal(vec![])
+                },
+            );
         }
         NewPrivateWindow => {
             window::open_window(s, window::WindowInit::private(vec![]));
@@ -202,9 +199,9 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
         BookmarkPage => {
             if let Some(added) = toggle_bookmark(s, win) {
                 let msg = if added {
-                    "Bookmark added"
+                    tr("Bookmark added")
                 } else {
-                    "Bookmark removed"
+                    tr("Bookmark removed")
                 };
                 s.ui_call(win, "toast", &serde_json::json!(msg));
             }
@@ -218,11 +215,12 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
         History => open_internal(s, win, "ferrite://history/"),
         Bookmarks => open_internal(s, win, "ferrite://bookmarks/"),
         Settings => open_internal(s, win, "ferrite://settings/"),
-        ZoomIn | ZoomOut | ZoomReset => {
-            let cmd = match command {
-                ZoomIn => ZoomCommand::IN,
-                ZoomOut => ZoomCommand::OUT,
-                _ => ZoomCommand::RESET,
+        ZoomReset => zoom_memory::reset(s, win),
+        ZoomIn | ZoomOut => {
+            let cmd = if command == ZoomIn {
+                ZoomCommand::IN
+            } else {
+                ZoomCommand::OUT
             };
             if let Some(tab) = active {
                 zoom(s, tab, cmd);
@@ -270,14 +268,10 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
                 tabs::set_pinned(s, tab, !pinned);
             }
         }
-        Quit => {
-            let ids: Vec<WinId> = s.windows.keys().copied().collect();
-            // Keep every normal window in the session, not just the last.
-            super::session::save(s, true);
-            s.session_frozen = true;
-            for id in ids {
-                window::close_window(s, id);
-            }
-        }
+        SelectWorkspace(i) => super::workspaces::switch_to_index(s, win, i),
+        AskAgent => super::agent::toggle(s, win),
+        ReaderMode => reader::toggle(s, win),
+        Extensions => super::extensions::open_manager(s),
+        Quit => super::confirm::quit(s, win),
     }
 }

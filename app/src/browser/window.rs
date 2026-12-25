@@ -6,12 +6,21 @@
 //! └── content Panel    (FillLayout; one BrowserView per tab, only the
 //!                       active one visible)
 //! ```
+//!
+//! With vertical tabs or the AI agent the content sits in a horizontal box:
+//! `[tab sidebar | content | agent panel]`.
 
-use super::{later, next_id, tabs, theme, with_state, BrowserRef, State, Win, WinId};
+use super::{
+    agent, later, next_id, suggest, tabs, theme, with_state, BrowserRef, State, TabId, Win, WinId,
+};
 use crate::engine::{self, cef_str};
 use cef::*;
 use ferrite_core::closed_tabs::ClosedTabs;
+use ferrite_core::i18n::tr;
+use ferrite_core::tab_groups::Group;
+use ferrite_core::workspaces::DEFAULT_ID;
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// Width (px) of the resize frame around frameless windows.
@@ -20,8 +29,12 @@ const RESIZE_BORDER: i32 = 4;
 pub const UI_URL: &str = "ferrite://app/chrome.html";
 /// The same UI page in sidebar (vertical tabs) mode.
 pub const SIDE_URL: &str = "ferrite://app/chrome.html#side";
+/// The AI agent's panel.
+pub const AGENT_URL: &str = "ferrite://app/agent.html";
 /// Width of the vertical-tabs sidebar.
 const SIDE_WIDTH: i32 = 240;
+/// Width of the AI agent's panel.
+const AGENT_WIDTH: i32 = 380;
 /// Height of the UI strip before the page reports its real height.
 const INITIAL_UI_HEIGHT: i32 = 78;
 
@@ -29,16 +42,35 @@ pub struct TabInit {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    pub group: Option<u32>,
+}
+
+/// What a restored window has in a workspace it does not show.
+pub struct ParkedInit {
+    pub workspace: u32,
+    pub tabs: Vec<TabInit>,
+    pub active: usize,
+    pub groups: Vec<Group>,
 }
 
 pub struct WindowInit {
     pub private: bool,
     /// The AI window (isolated context, marked), see `mcp.rs`.
-    pub ai: bool,
+    pub ai: Option<super::mcp::Who>,
     pub tabs: Vec<TabInit>,
     pub active: usize,
     pub bounds: Option<Rect>,
     pub maximized: bool,
+    /// The workspace of `tabs`, its groups, and the other workspaces.
+    pub workspace: u32,
+    pub groups: Vec<Group>,
+    pub parked: Vec<ParkedInit>,
+}
+
+/// The workspace a window opened from this tab is to show.
+pub fn workspace_of(s: &State, tab: Option<TabId>) -> u32 {
+    tab.and_then(|t| s.tabs.get(&t))
+        .map_or(DEFAULT_ID, |t| t.workspace)
 }
 
 impl WindowInit {
@@ -50,18 +82,22 @@ impl WindowInit {
         };
         WindowInit {
             private,
-            ai: false,
+            ai: None,
             tabs: urls
                 .into_iter()
                 .map(|url| TabInit {
                     url,
                     title: String::new(),
                     pinned: false,
+                    group: None,
                 })
                 .collect(),
             active: 0,
             bounds: None,
             maximized: false,
+            workspace: DEFAULT_ID,
+            groups: Vec::new(),
+            parked: Vec::new(),
         }
     }
     pub fn normal(urls: Vec<String>) -> Self {
@@ -86,7 +122,7 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     let settings = browser_settings(s);
 
     let mut ui_client = s.ui_client.clone();
-    let mut ui_delegate = UiViewDelegate::new(id, height.clone(), false);
+    let mut ui_delegate = UiViewDelegate::new(id, height.clone(), Role::Strip);
     let Some(ui_view) = browser_view_create(
         Some(&mut ui_client),
         Some(&cef_str(UI_URL)),
@@ -107,12 +143,22 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     content.set_to_fill_layout();
     content.set_background_color(theme::window_background(&s.settings));
 
-    // Vertical tabs: [sidebar | content] in a horizontal box below the toolbar.
+    // [tab sidebar | content | agent panel] in a horizontal box below the toolbar.
     let mut side_view = None;
-    let mut body = content.clone();
-    if s.settings.vertical_tabs {
+    let mut row = None;
+    if s.settings.vertical_tabs || agent::offered(init.private, init.ai.is_some()) {
+        row = panel_create(None);
+    }
+    let layout = row.as_ref().and_then(|row| {
+        row.set_to_box_layout(Some(&BoxLayoutSettings {
+            horizontal: 1,
+            cross_axis_alignment: AxisAlignment::STRETCH,
+            ..Default::default()
+        }))
+    });
+    if let (true, Some(row)) = (s.settings.vertical_tabs, &row) {
         let mut side_client = s.ui_client.clone();
-        let mut side_delegate = UiViewDelegate::new(id, Rc::new(Cell::new(0)), true);
+        let mut side_delegate = UiViewDelegate::new(id, Rc::new(Cell::new(0)), Role::Side);
         let side = browser_view_create(
             Some(&mut side_client),
             Some(&cef_str(SIDE_URL)),
@@ -121,24 +167,31 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             ctx.as_mut(),
             Some(&mut side_delegate),
         );
-        if let (Some(side), Some(row)) = (side, panel_create(None)) {
-            side.set_background_color(theme::frame_color(&s.settings, init.private, init.ai));
-            let layout = row.set_to_box_layout(Some(&BoxLayoutSettings {
-                horizontal: 1,
-                cross_axis_alignment: AxisAlignment::STRETCH,
-                ..Default::default()
-            }));
-            let mut sv = View::from(&side);
-            let mut cv = View::from(&content);
-            row.add_child_view(Some(&mut sv));
-            row.add_child_view(Some(&mut cv));
-            if let Some(layout) = layout {
-                layout.set_flex_for_view(Some(&mut cv), 1);
-            }
+        if let Some(side) = side {
+            side.set_background_color(theme::frame_color(
+                &s.settings,
+                init.private,
+                init.ai.is_some(),
+            ));
+            row.add_child_view(Some(&mut View::from(&side)));
             side_view = Some(side);
-            body = row;
         }
     }
+    if let Some(row) = &row {
+        let mut cv = View::from(&content);
+        row.add_child_view(Some(&mut cv));
+        if let Some(layout) = layout {
+            layout.set_flex_for_view(Some(&mut cv), 1);
+        }
+    }
+    let body = row.clone().unwrap_or_else(|| content.clone());
+    let workspace = if super::workspaces::offered(init.private, init.ai.is_some())
+        && s.workspaces.get(init.workspace).is_some()
+    {
+        init.workspace
+    } else {
+        DEFAULT_ID
+    };
 
     s.windows.insert(
         id,
@@ -151,9 +204,20 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             ui_ready: false,
             side_view,
             side_browser: None,
+            row,
+            agent: agent::Side::default(),
+            suggest: suggest::Suggest::default(),
             content: content.clone(),
             tabs: Vec::new(),
             active: None,
+            groups: Vec::new(),
+            workspace,
+            previous_workspace: DEFAULT_ID,
+            parked: BTreeMap::new(),
+            resume: None,
+            confirm: None,
+            checking: false,
+            close_approved: false,
             private: init.private,
             ai: init.ai,
             closing: false,
@@ -164,9 +228,11 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
         },
     );
 
-    let count = init.tabs.len();
+    // Groups get new ids: saved ones may clash with those handed out now.
+    let mut shown = Vec::new();
+    let ids = adopt_groups(s, id, workspace, init.groups, &mut shown);
     // (Popup windows start empty and adopt the popup's view right after.)
-    let active = init.active.min(count.saturating_sub(1));
+    let active = init.active.min(init.tabs.len().saturating_sub(1));
     let mut active_id = None;
     for (i, t) in init.tabs.into_iter().enumerate() {
         let opts = tabs::NewTab {
@@ -174,11 +240,43 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             lazy: i != active,
             pinned: t.pinned,
             title: t.title,
+            group: t.group.and_then(|g| ids.get(&g).copied()),
+            workspace: Some(workspace),
             ..Default::default()
         };
         let tab = tabs::new_tab(s, id, &t.url, opts);
         if i == active {
             active_id = tab;
+        }
+    }
+    for parked in init.parked {
+        let ws = parked.workspace;
+        if ws == workspace || s.workspaces.get(ws).is_none() || parked.tabs.is_empty() {
+            continue;
+        }
+        if let Some(w) = s.windows.get_mut(&id) {
+            w.parked.entry(ws).or_default();
+        }
+        let mut groups = Vec::new();
+        let ids = adopt_groups(s, id, ws, parked.groups, &mut groups);
+        let mut last = None;
+        for (i, t) in parked.tabs.into_iter().enumerate() {
+            let opts = tabs::NewTab {
+                background: true,
+                lazy: true,
+                pinned: t.pinned,
+                title: t.title,
+                group: t.group.and_then(|g| ids.get(&g).copied()),
+                workspace: Some(ws),
+                ..Default::default()
+            };
+            let tab = tabs::new_tab(s, id, &t.url, opts);
+            if i == parked.active {
+                last = tab;
+            }
+        }
+        if let Some(p) = s.windows.get_mut(&id).and_then(|w| w.parked.get_mut(&ws)) {
+            p.active = last;
         }
     }
     if let Some(tab) = active_id {
@@ -196,9 +294,9 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             height: 0,
         }),
         init.maximized,
-        window_name(init.private, init.ai),
+        window_name(init.private, init.ai.is_some()),
         (!s.settings.system_titlebar)
-            .then(|| theme::frame_color(&s.settings, init.private, init.ai)),
+            .then(|| theme::frame_color(&s.settings, init.private, init.ai.is_some())),
     );
     install_linux_window_properties(&mut delegate);
     let window = window_create_top_level(Some(&mut delegate));
@@ -206,16 +304,86 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
         w.window = window;
     }
     s.last_window_focus = Some(id);
+    if init.private || init.ai.is_some() {
+        super::zoom::watch(s);
+    }
     s.schedule_session_save();
     Some(id)
 }
 
-/// Begin closing a window (from our own code, e.g. its last tab closed).
+/// Give a restored workspace its groups; returns saved id -> new id.
+fn adopt_groups(
+    s: &mut State,
+    win: WinId,
+    workspace: u32,
+    saved: Vec<Group>,
+    groups: &mut Vec<Group>,
+) -> HashMap<u32, u32> {
+    let mut ids = HashMap::new();
+    if !super::workspaces::here(s, win) {
+        return ids;
+    }
+    for mut group in saved {
+        let id = next_id();
+        ids.insert(group.id, id);
+        group.id = id;
+        groups.push(group);
+    }
+    if let Some(list) = s
+        .windows
+        .get_mut(&win)
+        .and_then(|w| w.groups_mut(workspace))
+    {
+        list.append(groups);
+    }
+    ids
+}
+
+/// Close a window (the user asked, or its last tab is gone). Pages with
+/// unsaved work are asked first, see `confirm`.
 pub fn close_window(s: &mut State, win: WinId) {
+    if s.windows.get(&win).is_some_and(|w| w.all_tabs().is_empty()) {
+        approve_close(s, win);
+    } else {
+        super::confirm::close_window(s, win);
+    }
+}
+
+/// Close it now.
+pub fn approve_close(s: &mut State, win: WinId) {
+    if let Some(w) = s.windows.get_mut(&win) {
+        w.close_approved = true;
+    }
     prepare_close(s, win);
+    // (Posted before the window's close, so they run first.)
+    super::confirm::end_hung(s, win);
     if let Some(window) = s.windows.get(&win).and_then(|w| w.window.clone()) {
         engine::post_local(move || window.close());
     }
+}
+
+/// Close everything (any unsaved work has been asked about).
+pub fn quit(s: &mut State) {
+    let ids: Vec<WinId> = s.windows.keys().copied().collect();
+    // Keep every normal window in the session, not just the last.
+    super::session::save(s, true);
+    s.session_frozen = true;
+    for id in ids {
+        approve_close(s, id);
+    }
+}
+
+/// The window manager asks to close: yes, or first ask the pages.
+fn may_close(s: &mut State, win: WinId) -> bool {
+    let Some(w) = s.windows.get(&win) else {
+        return true;
+    };
+    if w.closing || w.close_approved {
+        prepare_close(s, win);
+        return true;
+    }
+    later(move |s| close_window(s, win));
+    false
 }
 
 /// Runs before a window goes away: keeps the session if it is the last
@@ -225,13 +393,13 @@ fn prepare_close(s: &mut State, win: WinId) {
     if w.closing {
         return;
     }
-    let private = w.private || w.ai;
+    let private = w.private || w.ai.is_some();
     let others = s
         .windows
         .values()
-        .filter(|o| o.id != win && !o.private && !o.ai && !o.closing)
+        .filter(|o| o.id != win && !o.private && o.ai.is_none() && !o.closing)
         .count();
-    if !private && others == 0 {
+    if !private && others == 0 && !s.session_frozen {
         super::session::save(s, true);
         s.session_frozen = true;
     }
@@ -245,7 +413,9 @@ fn window_destroyed(s: &mut State, win: WinId) {
     let Some(w) = s.windows.remove(&win) else {
         return;
     };
-    for tab in w.tabs {
+    for tab in w.all_tabs() {
+        s.sleep_checks.remove(&tab);
+        super::reader::forget(tab);
         if let Some(t) = s.tabs.remove(&tab) {
             if let Some(b) = &t.browser {
                 // The browser closes with the view hierarchy; keep the id
@@ -257,13 +427,21 @@ fn window_destroyed(s: &mut State, win: WinId) {
     if let Some(b) = &w.ui_browser {
         s.browsers.remove(&b.identifier());
     }
-    if !s.windows.values().any(|w| w.ai) {
-        s.ai_context = None;
+    if let Some(b) = &w.suggest.browser {
+        s.browsers.remove(&b.identifier());
     }
+    let windows = &s.windows;
+    s.ai_contexts
+        .retain(|who, _| windows.values().any(|w| w.ai == Some(*who)));
+    // The conversation in its panel ended with it.
+    super::drive::end(s, win);
+    super::extensions::window_gone(s, win);
+    super::zoom::window_gone(s);
     if !s.windows.values().any(|w| w.private) {
         s.private_context = None;
+        s.private_reader = None;
     }
-    if !s.windows.values().any(|w| w.private || w.ai) {
+    if !s.windows.values().any(|w| w.private || w.ai.is_some()) {
         // Forget private browsing traces kept in memory.
         if let Ok(db) = ferrite_core::db::Database::open_in_memory() {
             s.private_db = db;
@@ -290,7 +468,7 @@ pub fn update_title(s: &State, win: WinId) {
             }
         })
         .unwrap_or_default();
-    let suffix = window_name(w.private, w.ai);
+    let suffix = window_name(w.private, w.ai.is_some());
     let full = if title.is_empty() {
         suffix.to_string()
     } else {
@@ -321,15 +499,69 @@ pub fn set_html_fullscreen(s: &mut State, win: WinId, fullscreen: bool) {
         return;
     };
     w.html_fullscreen = fullscreen;
+    suggest::dismiss(s, win);
+    let Some(w) = s.windows.get_mut(&win) else {
+        return;
+    };
     w.ui_view.set_visible(!fullscreen as i32);
     if let Some(side) = &w.side_view {
         side.set_visible(!fullscreen as i32);
+    }
+    if let Some(view) = &w.agent.view {
+        view.set_visible((w.agent.open && !fullscreen) as i32);
     }
     if let Some(window) = &w.window {
         if window.is_fullscreen() != fullscreen as i32 {
             window.set_fullscreen(fullscreen as i32);
         }
         window.layout();
+    }
+}
+
+/// Show or hide the AI agent's panel to the right of the page.
+pub fn show_agent(s: &mut State, win: WinId, open: bool) {
+    let Some(w) = s.windows.get(&win) else { return };
+    let Some(row) = w.row.clone() else { return };
+    if open && w.agent.view.is_none() {
+        let mut client = s.ui_client.clone();
+        let mut delegate = UiViewDelegate::new(win, Rc::new(Cell::new(0)), Role::Agent);
+        let view = browser_view_create(
+            Some(&mut client),
+            Some(&cef_str(AGENT_URL)),
+            Some(&browser_settings(s)),
+            None,
+            None,
+            Some(&mut delegate),
+        );
+        let Some(view) = view else {
+            tracing::error!("could not create the agent's panel");
+            return;
+        };
+        view.set_background_color(theme::window_background(&s.settings));
+        row.add_child_view(Some(&mut View::from(&view)));
+        if let Some(w) = s.windows.get_mut(&win) {
+            w.agent.view = Some(view);
+        }
+    }
+    let Some(w) = s.windows.get_mut(&win) else {
+        return;
+    };
+    w.agent.open = open;
+    if let Some(view) = &w.agent.view {
+        view.set_visible((open && !w.html_fullscreen) as i32);
+    }
+    row.invalidate_layout();
+    if let Some(window) = &w.window {
+        window.layout();
+    }
+    s.mark_dirty(win);
+}
+
+/// Bring a window to the front.
+pub fn raise(s: &mut State, win: WinId) {
+    if let Some(window) = s.windows.get(&win).and_then(|w| w.window.clone()) {
+        window.activate();
+        window.bring_to_top();
     }
 }
 
@@ -402,8 +634,7 @@ wrap_window_delegate! {
             // When we close the window ourselves the state is borrowed and
             // the preparation already happened.
             let win = self.win_id;
-            with_state(|s| prepare_close(s, win));
-            1
+            with_state(|s| may_close(s, win)).unwrap_or(true) as ::std::os::raw::c_int
         }
 
         fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect {
@@ -417,7 +648,10 @@ wrap_window_delegate! {
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: ::std::os::raw::c_int) {
             if active != 0 {
                 let win = self.win_id;
-                later(move |s| s.last_window_focus = Some(win));
+                later(move |s| {
+                    s.last_window_focus = Some(win);
+                    s.mark_dirty(win);
+                });
             }
         }
 
@@ -431,7 +665,12 @@ wrap_window_delegate! {
                     window.layout();
                 }
             }
-            later(|s| s.schedule_session_save());
+            let win = self.win_id;
+            later(move |s| {
+                super::extensions::window_changed(s, win);
+                suggest::dismiss(s, win);
+                s.schedule_session_save();
+            });
         }
 
         // cef-rs defaults these to 0 (CEF's C++ defaults are true): without
@@ -460,23 +699,49 @@ wrap_window_delegate! {
     }
 }
 
+/// Which of Ferrite's own pages a view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Tabs, toolbar and bars at the top.
+    Strip,
+    /// The vertical tabs.
+    Side,
+    /// The AI agent's panel.
+    Agent,
+    /// The address bar's suggestion list, over the page.
+    Suggest,
+}
+
+impl Role {
+    fn width(self) -> i32 {
+        match self {
+            Role::Strip | Role::Suggest => 0,
+            Role::Side => SIDE_WIDTH,
+            Role::Agent => AGENT_WIDTH,
+        }
+    }
+}
+
 wrap_browser_view_delegate! {
     pub struct UiViewDelegate {
         win_id: WinId,
         height: Rc<Cell<i32>>,
-        side: bool,
+        role: Role,
     }
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            if self.side {
-                return Size { width: SIDE_WIDTH, height: 100 };
+            if matches!(self.role, Role::Side | Role::Agent) {
+                return Size { width: self.role.width(), height: 100 };
             }
             Size { width: 800, height: self.height.get() }
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            if self.side {
-                return Size { width: SIDE_WIDTH, height: 50 };
+            if self.role == Role::Suggest {
+                return Size { width: 100, height: 20 };
+            }
+            if self.role != Role::Strip {
+                return Size { width: self.role.width(), height: 50 };
             }
             Size { width: 200, height: self.height.get() }
         }
@@ -485,16 +750,22 @@ wrap_browser_view_delegate! {
     impl BrowserViewDelegate {
         fn on_browser_created(&self, _view: Option<&mut BrowserView>, browser: Option<&mut Browser>) {
             let Some(browser) = browser.cloned() else { return };
-            let (win, side) = (self.win_id, self.side);
+            let (win, role) = (self.win_id, self.role);
             later(move |s| {
-                s.browsers.insert(browser.identifier(), BrowserRef::Ui(win));
-                if let Some(w) = s.windows.get_mut(&win) {
-                    if side {
-                        w.side_browser = Some(browser);
-                        return;
-                    }
-                    w.ui_browser = Some(browser);
+                if role == Role::Suggest {
+                    return suggest::created(s, win, browser);
                 }
+                let known = if role == Role::Agent { BrowserRef::Agent(win) } else { BrowserRef::Ui(win) };
+                s.browsers.insert(browser.identifier(), known);
+                if let Some(w) = s.windows.get_mut(&win) {
+                    match role {
+                        Role::Strip => w.ui_browser = Some(browser),
+                        Role::Side => w.side_browser = Some(browser),
+                        Role::Agent => w.agent.browser = Some(browser),
+                        Role::Suggest => {}
+                    }
+                }
+                super::extension_hub::host(s);
             });
         }
 
@@ -542,10 +813,10 @@ const WM_CLASS_CLASS: &str = ferrite_mcp::edition::WM_CLASS;
 /// Native window title (also the title-bar suffix after the page title).
 fn window_name(private: bool, ai: bool) -> &'static str {
     match (ferrite_mcp::edition::MCP_EDITION, private, ai) {
-        (false, true, _) => "Ferrite (Private)",
-        (false, _, true) => "Ferrite (AI)",
-        (true, true, _) => "Ferrite-mcp (Private)",
-        (true, _, true) => "Ferrite-mcp (AI)",
+        (false, true, _) => tr("Ferrite (Private)"),
+        (false, _, true) => tr("Ferrite (AI)"),
+        (true, true, _) => tr("Ferrite-mcp (Private)"),
+        (true, _, true) => tr("Ferrite-mcp (AI)"),
         _ => ferrite_mcp::edition::APP_NAME,
     }
 }
@@ -554,7 +825,7 @@ fn window_name(private: bool, ai: bool) -> &'static str {
 /// that writes the strings straight into CEF's struct. (cef-rs's wrapper for
 /// `get_linux_window_properties` drops owned strings written into the
 /// out-parameter, so its safe version always yields empty values.)
-fn install_linux_window_properties(delegate: &mut WindowDelegate) {
+pub(super) fn install_linux_window_properties(delegate: &mut WindowDelegate) {
     let raw = ImplWindowDelegate::get_raw(delegate);
     if raw.is_null() {
         return;
@@ -592,7 +863,7 @@ extern "C" fn linux_window_properties_c(
 /// window directly too (install_linux_window_properties covers X11 and
 /// Wayland through CEF; this only matters if CEF ever ignores it).
 #[cfg(target_os = "linux")]
-fn set_wm_class(window: &Window) {
+pub(super) fn set_wm_class(window: &Window) {
     use std::ffi::CString;
     let xid = window.window_handle();
     let display = get_xdisplay();
@@ -618,4 +889,4 @@ fn set_wm_class(window: &Window) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn set_wm_class(_window: &Window) {}
+pub(super) fn set_wm_class(_window: &Window) {}

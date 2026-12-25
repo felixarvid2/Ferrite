@@ -1,5 +1,5 @@
-//! Proton Pass through the official `pass-cli` (the browser extension cannot run
-//! in CEF). The user logs in once in a terminal; Ferrite only runs the tool.
+//! Proton Pass through the official `pass-cli`, without its browser extension.
+//! The user logs in once in a terminal; Ferrite only runs the tool.
 //!
 //! - The CLI always runs on a background thread (argv only, no shell, no stdin,
 //!   20 s timeout, output size limit). Results come back to the UI thread.
@@ -35,6 +35,7 @@
 use super::{later, State, TabId, WinId};
 use crate::engine::{self, cef_str, from_userfree};
 use cef::*;
+use ferrite_core::i18n::{tf, tr};
 use ferrite_core::passcli::{self, Login, Vault};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -216,7 +217,9 @@ fn run_cli_with_stdin(
     args: &[&str],
     input: Option<Vec<u8>>,
 ) -> Result<String, String> {
-    let mut child = Command::new(cli)
+    let mut command = Command::new(cli);
+    super::restore_language(&mut command);
+    let mut child = command
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -226,7 +229,7 @@ fn run_cli_with_stdin(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("cannot start pass-cli: {e}"))?;
+        .map_err(|e| tf("cannot start pass-cli: {e}", &[("e", &e)]))?;
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
             let _ = stdin.write_all(&input);
@@ -236,7 +239,7 @@ fn run_cli_with_stdin(
     let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         let _ = child.wait();
-        return Err("cannot read pass-cli output".into());
+        return Err(tr("cannot read pass-cli output").into());
     };
     let out_rx = read_limited(out, MAX_STDOUT);
     let err_rx = read_limited(err, MAX_STDERR);
@@ -248,9 +251,9 @@ fn run_cli_with_stdin(
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("pass-cli timed out".into());
+                return Err(tr("pass-cli timed out").into());
             }
-            Err(e) => return Err(format!("pass-cli failed: {e}")),
+            Err(e) => return Err(tf("pass-cli failed: {e}", &[("e", &e)])),
         }
     };
     let stdout = out_rx
@@ -265,13 +268,13 @@ fn run_cli_with_stdin(
             .map(str::trim)
             .find(|l| !l.is_empty())
             .map(|l| l.chars().take(200).collect::<String>())
-            .unwrap_or_else(|| format!("pass-cli exited with {status}"));
+            .unwrap_or_else(|| tf("pass-cli exited with {status}", &[("status", &status)]));
         return Err(line);
     }
     if stdout.len() > MAX_STDOUT {
-        return Err("pass-cli output too large".into());
+        return Err(tr("pass-cli output too large").into());
     }
-    String::from_utf8(stdout).map_err(|_| "pass-cli output is not UTF-8".to_string())
+    String::from_utf8(stdout).map_err(|_| tr("pass-cli output is not UTF-8").to_string())
 }
 
 type Fetched = (Vec<Login>, Vec<Vault>);
@@ -353,7 +356,7 @@ pub fn refresh(s: &mut State, force: bool) {
     let generation = store.generation;
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| fetch_logins(&cli))
-            .unwrap_or_else(|_| Err("internal error".into()));
+            .unwrap_or_else(|_| Err(tr("internal error").into()));
         engine::post_ui(move || {
             super::with_state(|s| finish_refresh(s, generation, result));
         });
@@ -492,7 +495,7 @@ fn totp_label(l: &Login) -> String {
         &l.username
     };
     let who: String = who.chars().filter(|c| !c.is_control()).take(60).collect();
-    format!("2FA code \u{2014} {}", who.replace('&', "&&"))
+    tf("2FA code — {name}", &[("name", &who.replace('&', "&&"))])
 }
 
 pub fn show_menu(s: &State, win: WinId, x: i32, y: i32) {
@@ -562,7 +565,7 @@ fn toast(s: &State, win: WinId, msg: &str) {
 fn tab_target(s: &State, tab: TabId) -> Option<(i32, String)> {
     let t = s.tabs.get(&tab)?;
     // Never fill (or fetch codes for) a tab the AI controls.
-    if t.ai != ferrite_mcp::policy::Control::None {
+    if t.ai != ferrite_mcp::policy::Control::None || t.reader.is_some() {
         return None;
     }
     let b = t.browser.as_ref()?;
@@ -580,11 +583,11 @@ fn precheck(s: &State, win: WinId, tab: TabId, login: &Login) -> Option<(PathBuf
     }
     let (browser_id, url) = tab_target(s, tab)?;
     if s.tabs.get(&tab).map(|t| t.win) != Some(win) || !passcli::matches(login, &url) {
-        toast(s, win, "This login does not match the page");
+        toast(s, win, tr("This login does not match the page"));
         return None;
     }
     let Some(cli) = resolve_cli(&s.settings.proton_pass_cli) else {
-        toast(s, win, "pass-cli not found");
+        toast(s, win, tr("pass-cli not found"));
         return None;
     };
     Some((cli, browser_id))
@@ -615,7 +618,7 @@ fn finish_fill(
         Ok(p) => p,
         Err(e) => {
             tracing::warn!("Proton Pass: fetching a password failed: {e}");
-            toast(s, win, "Proton Pass: could not get the password");
+            toast(s, win, tr("Proton Pass: could not get the password"));
             return;
         }
     };
@@ -629,7 +632,7 @@ fn finish_fill(
         _ => None,
     };
     let Some(frame) = frame else {
-        toast(s, win, "Page changed; password not filled");
+        toast(s, win, tr("Page changed; password not filled"));
         return;
     };
     let script = fill_script(&login.username, &password);
@@ -727,7 +730,7 @@ fn finish_totp(
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("Proton Pass: fetching a 2FA code failed: {e}");
-            toast(s, win, "Proton Pass: could not get the 2FA code");
+            toast(s, win, tr("Proton Pass: could not get the 2FA code"));
             return;
         }
     };
@@ -738,7 +741,7 @@ fn finish_totp(
         _ => None,
     };
     let Some(browser) = browser else {
-        toast(s, win, "Page changed; 2FA code not filled");
+        toast(s, win, tr("Page changed; 2FA code not filled"));
         return;
     };
     // Outside the state borrow (DevTools calls may call back synchronously).
@@ -782,7 +785,7 @@ struct OtpJob {
 
 fn otp_done(s: &mut State, job: OtpJob, filled: bool) {
     if filled {
-        toast(s, job.win, "2FA code filled");
+        toast(s, job.win, tr("2FA code filled"));
         return;
     }
     // No OTP input found: the user asked for the code, so copy it. It is
@@ -792,7 +795,7 @@ fn otp_done(s: &mut State, job: OtpJob, filled: bool) {
     engine::post_local_delayed(CLIPBOARD_CLEAR_MS, move || {
         super::context_menu::clear_text_if(&code);
     });
-    toast(s, job.win, "2FA code copied");
+    toast(s, job.win, tr("2FA code copied"));
 }
 
 /// Page expression (main world) that types `code` into the first visible
@@ -1061,7 +1064,10 @@ pub fn save_answer(s: &mut State, win: WinId, id: &str, action: &str) -> anyhow:
             toast(
                 s,
                 win,
-                &format!("Will not ask to save passwords for {site}"),
+                &tf(
+                    "Will not ask to save passwords for {site}",
+                    &[("site", &site)],
+                ),
             );
         }
         "save" => start_save(s, win, prompt),
@@ -1080,7 +1086,7 @@ fn start_save(s: &mut State, win: WinId, prompt: SavePrompt) {
         return;
     }
     let Some(cli) = resolve_cli(&s.settings.proton_pass_cli) else {
-        toast(s, win, "pass-cli not found");
+        toast(s, win, tr("pass-cli not found"));
         return;
     };
     let vault = s.settings.proton_pass_vault.clone();
@@ -1130,7 +1136,7 @@ fn save_login(cli: &PathBuf, vault: &str, p: &SavePrompt) -> Result<(), String> 
 fn finish_save(s: &mut State, win: WinId, result: Result<(), String>) {
     match result {
         Ok(()) => {
-            toast(s, win, "Saved to Proton Pass");
+            toast(s, win, tr("Saved to Proton Pass"));
             // Reload the cache; results of a refresh already running are stale.
             s.passwords.generation += 1;
             s.passwords.refreshing = false;
@@ -1138,7 +1144,7 @@ fn finish_save(s: &mut State, win: WinId, result: Result<(), String>) {
         }
         Err(e) => {
             tracing::warn!("Proton Pass: saving a login failed: {e}");
-            toast(s, win, "Proton Pass: could not save the login");
+            toast(s, win, tr("Proton Pass: could not save the login"));
         }
     }
 }
@@ -1160,7 +1166,7 @@ fn start_update(s: &mut State, win: WinId, tab: TabId, login: Login, password: S
         return;
     }
     let Some(cli) = resolve_cli(&s.settings.proton_pass_cli) else {
-        toast(s, win, "pass-cli not found");
+        toast(s, win, tr("pass-cli not found"));
         return;
     };
     std::thread::spawn(move || {
@@ -1249,9 +1255,9 @@ fn finish_update(
                 s,
                 win,
                 if kept {
-                    "Password updated in Proton Pass (the old entry could not be moved to the trash)"
+                    tr("Password updated in Proton Pass (the old entry could not be moved to the trash)")
                 } else {
-                    "Password updated in Proton Pass"
+                    tr("Password updated in Proton Pass")
                 },
             );
             // The item id changed: reload the cache.
@@ -1281,7 +1287,7 @@ fn finish_update(
         }
         Err(e) => {
             tracing::warn!("Proton Pass: updating a login failed: {e}");
-            toast(s, win, "Proton Pass: could not update the password");
+            toast(s, win, tr("Proton Pass: could not update the password"));
         }
     }
 }

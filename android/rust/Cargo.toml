@@ -18,6 +18,12 @@ adblock = { version = "0.13", default-features = false, features = ["embedded-do
 jni = "0.21"
 serde_json = "1"
 url = "2.5"
+# The sync engine (docs/SYNC.md). It inherits its versions from the root workspace.
+ferrite-sync = { path = "../../sync" }
+anyhow = "1"
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.release]
 opt-level = "s"

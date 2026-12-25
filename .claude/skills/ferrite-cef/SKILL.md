@@ -58,6 +58,8 @@ the trait: it is the method list you may override (defaults exist for the rest).
   shared id counter, one observer per browser, replies routed by id with a timeout and failed when the browser
   closes. Never call `send_dev_tools_message` or add an observer yourself. A reply closure runs inside CEF's
   observer callback: no panics, no `with_state`, hop with `later` (or send on a channel).
+  Send nothing there that Chromium itself answers (`Target.*`): it answers at once, and logs
+  `observer_list.h ... Check failed` because it is still telling its observers. Post it (`post_local`).
 - Plain `std` threads (the MCP server in `browser/mcp.rs`, `passwords.rs` CLI calls) never touch CEF objects or
   `State`; they post a closure with `post_ui` and wait on a channel with a timeout. The UI thread never waits for them.
 
@@ -76,7 +78,7 @@ the trait: it is the method list you may override (defaults exist for the rest).
 
 ## Views specifics
 - One Chrome-style BrowserView per window is the CEF limit, so every BrowserView/Window uses `RuntimeStyle::ALLOY`
-  (`tabs.rs:595`, `window.rs:361,403`). Do not add a Chrome-style view.
+  (`tabs.rs:595`, `window.rs:361,403`). Do not add a Chrome-style view, with one exception: the window "Extensions" (`extensions::open_manager`, `browser/extensions.rs`), a window of its own that shows only `chrome://extensions`.
 - Closing: `do_close` must return 1 and detach the BrowserView from its parent (`handlers.rs:278`, `tabs.rs:296`);
   that completes the close. Returning 0 would close the top-level Window. `on_before_close` finishes: drop the
   browser id, tab, count (`handlers.rs:290`). `close_browser(0)` runs unload handlers, `(1)` forces (`tabs.rs:286,520`).
@@ -85,6 +87,12 @@ the trait: it is the method list you may override (defaults exist for the rest).
   `on_popup_browser_view_created` (`tabs.rs:570`) consumes the thread-locals and `later()`s adoption. They run in that
   order on one UI stack, so the thread-local hand-off is safe; always `take()` them. DevTools popups return 0 (CEF window).
 - Browser creation is async: the `Browser` arrives via `on_browser_created` -> `later(browser_created)` (`tabs.rs:552`).
+
+- CEF's browser id is not the Chromium tab id, although CEF's header says it is. `browser/extensions.rs`
+  (`find_tab`) finds the tab id by muting the tab and asking which id became muted. Do not assume they are equal.
+- A window that Chromium makes itself (an extension's `windows.create` or `openOptionsPage`, an uninstall page)
+  arrives through `BrowserProcessHandler::default_client`, not through a Ferrite client. `default_client` turns
+  it into a tab.
 
 ## Known cef-rs quirks
 - `CefStringList::clone` drops borrowed lists. Read lent lists with `engine::read_string_list` (`engine/mod.rs:111`,

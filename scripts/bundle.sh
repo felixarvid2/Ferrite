@@ -30,6 +30,7 @@ cp -r "$CEF_PATH/locales" "$OUT/"
 cp "$CEF_PATH/CREDITS.html" "$OUT/CHROMIUM-CREDITS.html"
 cp ui/fonts/OFL.txt "$OUT/LICENSE-IBM-Plex-OFL.txt"
 mkdir -p "$OUT/adblock" && cp resources/adblock/ubo-scriptlets.json resources/adblock/LICENSE-uBlock-Origin.txt resources/adblock/README.md "$OUT/adblock/"
+mkdir -p "$OUT/reader" && cp resources/reader/LICENSE.md resources/reader/LICENSE-Apache-2.0.txt resources/reader/VERSION.txt "$OUT/reader/"
 # Debug symbols make libcef.so ~1.4 GB; stripped it is ~265 MB.
 strip --strip-debug "$OUT/ferrite" "$OUT/ferrite-mcp" "$OUT/libcef.so" 2>/dev/null || true
 # The bundled Chromium must be the one this version of Ferrite ships (not, e.g.,

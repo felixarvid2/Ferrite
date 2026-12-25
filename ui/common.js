@@ -40,16 +40,20 @@ function fmtBytes(n) {
   if (!(n > 0)) return "0 B";
   const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return n.toFixed(i ? 1 : 0) + " " + u[i];
+  const s = n.toFixed(i ? 1 : 0);
+  return (LANG === "sv" ? s.replace(".", ",") : s) + " " + u[i];
 }
-function fmtTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+// The locale of dates and times: the interface's language, with the system's
+// regional habits where that is the same language.
+const DATES = LANG === "en" && navigator.language.startsWith("en") ? [] : LANG;
+function fmtTime(ms) { return new Date(ms).toLocaleTimeString(DATES, { hour: "2-digit", minute: "2-digit" }); }
 function fmtDay(ms) {
   const d = new Date(ms), today = new Date(); today.setHours(0, 0, 0, 0);
   const day = new Date(d); day.setHours(0, 0, 0, 0);
   const diff = Math.round((today - day) / 86400000);
-  if (diff === 0) return "Today";
-  if (diff === 1) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+  if (diff === 0) return t("Today");
+  if (diff === 1) return t("Yesterday");
+  return d.toLocaleDateString(DATES, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 // Stroke icons (16px grid), drawn with currentColor.
 const ICONS = {
@@ -92,11 +96,11 @@ function emptyState(ic, title, text) {
   return el("div", { class: "empty" }, el("div", { class: "empty-icon" }, icon(ic)), el("b", { text: title }), text ? el("div", { text }) : null);
 }
 // Shared sidebar for History / Bookmarks / Downloads / Settings / About. Fills <aside id="nav" data-active="...">.
-const NAV = [["history", "History", "history"], ["bookmarks", "Bookmarks", "bookmark"], ["downloads", "Downloads", "download"], ["settings", "Settings", "settings"], ["about", "About Ferrite", "info"]];
+const NAV = [["history", t("History"), "history"], ["bookmarks", t("Bookmarks"), "bookmark"], ["downloads", t("Downloads"), "download"], ["settings", t("Settings"), "settings"], ["about", t("About Ferrite"), "info"]];
 document.addEventListener("DOMContentLoaded", () => {
   const nav = document.getElementById("nav"); if (!nav) return;
   nav.className = "sidebar";
-  nav.append(el("a", { class: "brand", href: "ferrite://newtab/", title: "New Tab" }, "Ferrite", el("span", { class: "caret" })));
+  nav.append(el("a", { class: "brand", href: "ferrite://newtab/", title: t("New Tab") }, "Ferrite", el("span", { class: "caret" })));
   for (const [id, label, ic] of NAV) nav.append(el("a", { class: "nav" + (nav.dataset.active === id ? " active" : ""), href: "ferrite://" + id + "/" }, icon(ic), label));
 });
 // Apply the theme from settings to internal pages (cached to avoid a flash on load).
@@ -139,6 +143,9 @@ loadLook();
 // Each internal host is its own origin, so `storage` does not reach the others:
 // they re-read the settings when their tab is shown again.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadLook(); });
+// Sync calls this when another device changed something (`what` says what);
+// pages that show such data replace it with their own.
+window.ferriteSync = what => { if (what.settings) loadLook(); };
 
 // Ferrite's field-line motif, shared by internal pages: a faint band of
 // magnetic field lines behind the page header (the New Tab page draws a

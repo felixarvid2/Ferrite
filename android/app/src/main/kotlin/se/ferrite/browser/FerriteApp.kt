@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import se.ferrite.browser.adblock.AdBlocker
+import se.ferrite.browser.sync.SyncManager
 import kotlin.concurrent.thread
 
 class FerriteApp : Application() {
@@ -24,18 +25,27 @@ class FerriteApp : Application() {
         super.onCreate()
         settings = Settings(this)
         db = Db(this)
-        AdBlocker.start(this, download = true)
+        SyncManager.init(this)
         // Counting started activities tells leaving the app apart from opening Settings or History.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) {
-                if (ours(a) && started++ == 0) onForeground?.invoke()
+                if (ours(a) && started++ == 0) {
+                    onForeground?.invoke()
+                    SyncManager.foreground()
+                }
             }
 
             override fun onActivityStopped(a: Activity) {
-                if (ours(a) && started > 0 && --started == 0 && !a.isChangingConfigurations) onBackground?.invoke()
+                if (ours(a) && started > 0 && --started == 0) {
+                    if (!a.isChangingConfigurations) onBackground?.invoke()
+                    SyncManager.background()
+                }
             }
 
-            override fun onActivityCreated(a: Activity, b: Bundle?) = Unit
+            // Not in onCreate: the background sync job starts the process without any screen.
+            override fun onActivityCreated(a: Activity, b: Bundle?) {
+                if (ours(a)) AdBlocker.start(this@FerriteApp, download = true)
+            }
             override fun onActivityResumed(a: Activity) = Unit
             override fun onActivityPaused(a: Activity) = Unit
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit

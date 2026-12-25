@@ -8,6 +8,7 @@
 use super::with_state;
 use crate::engine;
 use anyhow::{bail, Result};
+use ferrite_core::i18n::tr;
 use ferrite_core::importer::{self, Counts};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -29,7 +30,7 @@ fn set(status: Status) {
 }
 
 fn home() -> Result<std::path::PathBuf> {
-    dirs::home_dir().ok_or_else(|| anyhow::anyhow!("home directory unknown"))
+    dirs::home_dir().ok_or_else(|| anyhow::anyhow!(tr("home directory unknown")))
 }
 
 pub fn sources() -> Result<Value> {
@@ -66,10 +67,10 @@ pub fn run(source_id: &str, bookmarks: bool, history: bool) -> Result<Value> {
         *STATUS.lock().map_err(|_| anyhow::anyhow!("busy"))?,
         Status::Running { .. }
     ) {
-        bail!("an import is already running");
+        bail!(tr("an import is already running"));
     }
     if !bookmarks && !history {
-        bail!("nothing selected");
+        bail!(tr("nothing selected"));
     }
     let Some(source) = importer::detect_sources(&home()?)
         .into_iter()
@@ -88,7 +89,7 @@ pub fn run(source_id: &str, bookmarks: bool, history: bool) -> Result<Value> {
         engine::post_ui(move || {
             let Ok(data) = data else {
                 set(Status::Failed {
-                    message: "Reading the profile failed.".into(),
+                    message: tr("Reading the profile failed.").into(),
                 });
                 return;
             };
@@ -104,11 +105,11 @@ pub fn run(source_id: &str, bookmarks: bool, history: bool) -> Result<Value> {
                 Some(Err(e)) => {
                     tracing::warn!("import failed: {e:#}");
                     set(Status::Failed {
-                        message: "Saving the imported data failed.".into(),
+                        message: tr("Saving the imported data failed.").into(),
                     });
                 }
                 None => set(Status::Failed {
-                    message: "Ferrite was busy; try again.".into(),
+                    message: tr("Ferrite was busy; try again.").into(),
                 }),
             }
         });

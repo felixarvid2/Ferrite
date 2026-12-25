@@ -67,8 +67,19 @@ fn clear_site_data_if_requested(paths: &ProfilePaths) {
     if !flag.exists() {
         return;
     }
-    let profile = paths.cef_cache.join("Default");
-    for dir in [
+    // The profile, and those of workspaces with their own logins.
+    let workspaces = std::fs::read_dir(&paths.cef_cache)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| {
+            let name = e.file_name();
+            let id = name.to_str().and_then(|n| n.strip_prefix("ws-"));
+            id.is_some_and(|id| id.parse::<u32>().is_ok()) && e.path().is_dir()
+        })
+        .map(|e| e.path());
+    let profiles = std::iter::once(paths.cef_cache.join("Default")).chain(workspaces);
+    let dirs = [
         "Local Storage",
         "Session Storage",
         "IndexedDB",
@@ -77,11 +88,14 @@ fn clear_site_data_if_requested(paths: &ProfilePaths) {
         "WebStorage",
         "databases",
         "shared_proto_db",
-    ] {
-        let path = profile.join(dir);
-        if path.exists() {
-            if let Err(err) = std::fs::remove_dir_all(&path) {
-                tracing::warn!("could not remove {}: {err}", path.display());
+    ];
+    for profile in profiles {
+        for dir in dirs {
+            let path = profile.join(dir);
+            if path.exists() {
+                if let Err(err) = std::fs::remove_dir_all(&path) {
+                    tracing::warn!("could not remove {}: {err}", path.display());
+                }
             }
         }
     }
@@ -149,6 +163,14 @@ fn main() {
     }
     clear_site_data_if_requested(&paths);
     let settings = Settings::load(&paths.settings);
+    let system = ferrite_core::i18n::system_language();
+    ferrite_core::i18n::init(&settings.language, &system);
+    // Chromium's own texts, `navigator.languages` and `Accept-Language`: on
+    // Linux CEF takes them from the environment only (`Settings::locale` and
+    // `--lang` do nothing). No thread has been started yet.
+    if let Some(language) = ferrite_core::i18n::chromium_language(&settings.language, &system) {
+        browser::set_language(language);
+    }
     let _ = engine::app::BROWSER_SWITCHES.set(browser::chromium_switches(&settings));
 
     let exe_dir = std::env::current_exe()

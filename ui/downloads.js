@@ -10,10 +10,10 @@ function kindOf(name) {
   return "file";
 }
 function chip(d, running) {
-  if (running) return el("span", { class: "chip info", text: "Downloading" });
-  if (d.state === "complete") return d.exists ? el("span", { class: "chip ok", text: "Complete" }) : el("span", { class: "chip", text: "Deleted" });
-  if (d.state === "cancelled") return el("span", { class: "chip", text: "Cancelled" });
-  return el("span", { class: "chip bad", text: "Failed" });
+  if (running) return el("span", { class: "chip info", text: t("Downloading") });
+  if (d.state === "complete") return d.exists ? el("span", { class: "chip ok", text: t("Complete") }) : el("span", { class: "chip", text: t("Deleted") });
+  if (d.state === "cancelled") return el("span", { class: "chip", text: t("Cancelled") });
+  return el("span", { class: "chip bad", text: t("Failed") });
 }
 async function load() {
   const items = await api("downloads_list");
@@ -22,30 +22,31 @@ async function load() {
   const cards = [];
   for (const d of shown) {
     const running = d.state === "in_progress";
-    const status = running ? `${fmtBytes(d.received_bytes)} of ${d.total_bytes > 0 ? fmtBytes(d.total_bytes) : "?"}` + (d.speed > 0 ? ` \u2014 ${fmtBytes(d.speed)}/s` : "")
-      : d.state === "complete" ? (d.exists ? fmtBytes(d.total_bytes || d.received_bytes) : "File was moved or deleted") : "";
+    const amounts = { done: fmtBytes(d.received_bytes), total: d.total_bytes > 0 ? fmtBytes(d.total_bytes) : "?", speed: fmtBytes(d.speed) };
+    const status = running ? (d.speed > 0 ? t("{done} of {total} — {speed}/s", amounts) : t("{done} of {total}", amounts))
+      : d.state === "complete" ? (d.exists ? fmtBytes(d.total_bytes || d.received_bytes) : t("File was moved or deleted")) : "";
     const kind = kindOf(d.file_name);
     const actions = [];
-    if (running) actions.push(el("button", { class: "btn sm", onclick: () => api("download_cancel", { live_id: d.live_id }).then(load) }, icon("close"), "Cancel"));
+    if (running) actions.push(el("button", { class: "btn sm", onclick: () => api("download_cancel", { live_id: d.live_id }).then(load) }, icon("close"), t("Cancel")));
     if (d.state === "complete" && d.exists) {
       actions.push(el("button", { class: "btn sm", onclick: () => {
-        if (d.dangerous && !confirm(`\u201c${d.file_name}\u201d may be harmful. Open it anyway?`)) return;
+        if (d.dangerous && !confirm(t("“{name}” may be harmful. Open it anyway?", { name: d.file_name }))) return;
         api("download_open", { path: d.path }).catch(e => alert(e.message));
-      } }, icon("file"), "Open"));
-      actions.push(el("button", { class: "btn sm", onclick: () => api("download_open", { path: d.path, folder: true }).catch(e => alert(e.message)) }, icon("folderOpen"), "Show in folder"));
+      } }, icon("file"), t("Open")));
+      actions.push(el("button", { class: "btn sm", onclick: () => api("download_open", { path: d.path, folder: true }).catch(e => alert(e.message)) }, icon("folderOpen"), t("Show in folder")));
     }
     cards.push(el("div", { class: "row dl hoverable" + (d.state === "complete" && !d.exists ? " gone" : "") },
       el("div", { class: "ftype " + kind }, icon(kind === "file" ? "file" : kind)),
       el("div", { class: "grow" },
         el("div", { class: "head" }, el("div", { class: "title", text: d.file_name }), chip(d, running)),
         el("div", { class: "sub", text: [status, hostOf(d.url)].filter(Boolean).join(" \u00b7 ") }),
-        d.dangerous && d.state === "complete" ? el("div", { class: "warnbox" }, icon("alert"), "This type of file can harm your computer. Only open it if you trust its source.") : null,
+        d.dangerous && d.state === "complete" ? el("div", { class: "warnbox" }, icon("alert"), t("This type of file can harm your computer. Only open it if you trust its source.")) : null,
         running ? el("div", { class: "bar" }, el("div", { style: `width:${Math.max(2, d.percent || 0)}%` })) : null,
         actions.length ? el("div", { class: "btns" }, ...actions) : null),
-      running ? null : el("div", { class: "actions" }, el("button", { class: "icon-btn danger", title: "Remove from list", "aria-label": "Remove from list", onclick: () => api("download_remove", { id: d.id }).then(load) }, icon("close")))));
+      running ? null : el("div", { class: "actions" }, el("button", { class: "icon-btn danger", title: t("Remove from list"), "aria-label": t("Remove from list"), onclick: () => api("download_remove", { id: d.id }).then(load) }, icon("close")))));
   }
   list.replaceChildren(shown.length ? el("div", { class: "card" }, ...cards)
-    : el("div", { class: "card" }, f ? emptyState("search", "No matching downloads", "Try a different search term.") : emptyState("download", "No downloads yet", "Files you download appear here.")));
+    : el("div", { class: "card" }, f ? emptyState("search", t("No matching downloads"), t("Try a different search term.")) : emptyState("download", t("No downloads yet"), t("Files you download appear here."))));
 }
 clear.onclick = () => api("downloads_clear").then(load);
 q.addEventListener("input", load);
