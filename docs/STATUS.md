@@ -158,6 +158,8 @@ and an MCP client and the agent not seeing each other's tabs. Also: goose killed
 agent clicks, back and reload in a handed-over tab, clicks in shadow DOM and on styled checkboxes, a password
 field without a label (its value could appear in a snapshot before 0.7.0), and downloads refused in a popup of a
 handed-over tab and in what is left of the agent's window (seen in the log, as Playwright takes over downloads).
+The setting "What it may do without asking" was checked the same way in all three positions, changed during a
+conversation, with Stop, and with `ferrite://`, `file:` and a tab that was not handed over still closed.
 
 ### Ad blocking (scriptlets and YouTube rules)
 
@@ -300,7 +302,7 @@ phone.
 
 - Fills logins from Proton Pass through Proton's official `pass-cli`
   (Settings > Passwords; run `pass-cli login` once; needs a Proton Pass plan
-  with CLI access). The browser extension cannot run in CEF.
+  with CLI access). Ferrite does not support its browser extension.
 - Verified with a fake `pass-cli` only (no Proton account in the dev
   container): the key button appears on a matching site, the native menu
   lists "username — title", choosing it fills username and password and fires
@@ -499,7 +501,7 @@ phone.
 
 - Fills logins from Proton Pass through Proton's official `pass-cli`
   (Settings > Passwords; run `pass-cli login` once; needs a Proton Pass plan
-  with CLI access). The browser extension cannot run in CEF.
+  with CLI access). Ferrite does not support its browser extension.
 - Verified with a fake `pass-cli` only (no Proton account in the dev
   container): the key button appears on a matching site, the native menu
   lists "username — title", choosing it fills username and password and fires
@@ -550,7 +552,7 @@ phone.
 
 - A built-in password manager. Ferrite fills from and saves to Proton Pass
   only; there is no update/change-password flow yet.
-- Extensions.
+- Extensions (possible in part; see "Chrome extensions" in `docs/ARCHITECTURE.md`).
 - Spell-check UI.
 - Reader mode.
 - Per-site zoom memory (Chromium may keep it).

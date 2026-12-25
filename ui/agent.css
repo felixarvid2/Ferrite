@@ -95,6 +95,7 @@ body { display: flex; flex-direction: column; border-left: 1px solid var(--line)
 #share-page { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #share-state, #control-state { font-size: 11.5px; color: var(--fg2); overflow-wrap: anywhere; }
 .under { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding-left: 34px; font-size: 11.5px; color: var(--fg2); }
+#unasked { color: var(--warn); }
 .under[hidden] { display: none; }
 .under span { min-width: 0; overflow-wrap: anywhere; }
 .under .btn { flex: none; }

@@ -54,6 +54,13 @@
     <div id="pass-never"></div>
     <div class="row"><div class="grow"><div id="pass-status">&nbsp;</div><div class="desc">Install pass-cli and run <code>pass-cli login</code> once (needs a Proton Pass plan with CLI access).</div></div><button class="btn sm" id="pass-refresh">Refresh</button></div>
   </div>
+  <div id="agent-section" hidden>
+  <h2>AI agent</h2>
+  <p class="section-desc">The panel that asks your system&rsquo;s AI agent (Ctrl+Shift+A). It controls the browser only in conversations where you turn that on in the panel, and can never use Ferrite&rsquo;s own pages or settings, downloads or Proton Pass.</p>
+  <div class="card">
+    <div class="row"><div class="grow"><div id="approval-label">What it may do without asking</div><div class="desc" id="approval-desc">A web page can contain text that tricks the agent. What it does without asking, nobody checks before it happens: a click, a message, a change to your system. Stop in the panel always works. If the agent itself is set to <code>auto</code> in <code>/etc/ai/agent.toml</code>, it runs system tools without asking whatever you choose here.</div></div><select data-key="agent_approval" aria-labelledby="approval-label" aria-describedby="approval-desc"><option value="ask">Nothing, always ask</option><option value="allow_browser">Open pages, click and type</option><option value="allow_all">Everything, also system tools</option></select></div>
+  </div>
+  </div>
   <h2>AI control (MCP)</h2>
   <p class="section-desc">Let an AI client such as Claude Desktop or Claude Code drive Ferrite through the Model Context Protocol. The AI works in its own AI window, an isolated context without your cookies or logins, and in tabs you hand over from the tab menu (&ldquo;Let AI control this tab&rdquo;). It can never open Ferrite&rsquo;s own pages or settings, downloads or Proton Pass. A bar and a badge always show which tabs it controls, and Stop takes control back at once.</p>
   <div class="card">

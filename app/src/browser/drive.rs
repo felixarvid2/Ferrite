@@ -21,6 +21,7 @@ use super::mcp::{self, Facts, Who};
 use super::{agent, later, window, State, TabId, WinId};
 use ferrite_core::agent::acp::{Browser, Verdict};
 use ferrite_core::agent::redact::Redactor;
+use ferrite_core::settings::AgentApproval;
 use ferrite_mcp::http;
 use ferrite_mcp::policy::{self, Control};
 use ferrite_mcp::rpc::{Backend, Offer, Server, ToolOutput};
@@ -443,6 +444,11 @@ fn approve(win: WinId, call: &Call) -> Result<(), String> {
         if policy::sanitize(text) != *text {
             return Err("The text has control or invisible characters, which the user cannot see. Leave them out.".into());
         }
+    }
+    // The user's setting. Whose tab it is, and where it may go, the tools
+    // themselves still check.
+    if mcp::ui_state(|s| s.settings.agent_approval != AgentApproval::Ask)? {
+        return Ok(());
     }
     let (own, here) = match tab {
         None => (true, String::new()),

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::acp::{Browser, Command, Event, Permission, Verdict, BROWSER};
 use super::question::{self, Page};
 use super::redact::Redactor;
+use crate::settings::AgentApproval;
 
 /// The longest answer kept, in characters.
 const MAX_ANSWER: usize = 400_000;
@@ -66,7 +67,7 @@ struct Memory {
     /// The page part last sent; "" for "no page"; None: never had one.
     told: Option<String>,
     /// Whether it may control the browser, as last told.
-    control: Option<bool>,
+    control: Option<question::Control>,
     /// It was given the browser once, and so still has its tools.
     had_control: bool,
     nonce: String,
@@ -124,6 +125,8 @@ pub struct Chat {
     round: u64,
     /// A prompt asked before the session was open.
     waiting: Option<String>,
+    /// The user's setting, kept up to date by the app.
+    pub approval: AgentApproval,
     memory: Memory,
     /// As it was before the question being answered, in case that is never sent.
     before: Option<Memory>,
@@ -157,6 +160,7 @@ impl Chat {
             last_ask: 0,
             round: 0,
             waiting: None,
+            approval: AgentApproval::Ask,
             memory: Memory::new(),
             before: None,
             tools: HashMap::new(),
@@ -203,8 +207,13 @@ impl Chat {
         // It may have got the browser even if the question gets no further.
         self.memory.had_control |= browser.is_some();
         self.before = Some(self.memory.clone());
-        let told = self.memory.control.replace(browser.is_some());
-        let control = (told != self.memory.control).then_some(browser.is_some());
+        let control = match (&browser, self.approval) {
+            (None, _) => question::Control::Off,
+            (Some(_), AgentApproval::Ask) => question::Control::Asks,
+            (Some(_), _) => question::Control::Free,
+        };
+        let told = self.memory.control.replace(control);
+        let control = (told != Some(control)).then_some(control);
         let prompt = question::prompt(
             &shown,
             news.as_deref(),
@@ -372,6 +381,11 @@ impl Chat {
                 if !self.at_work() || own {
                     let allow = own && self.at_work();
                     send.push(Command::Answer { permission, allow });
+                } else if self.approval == AgentApproval::AllowAll && permission.can_allow() {
+                    let title = policy::sanitize(&permission.title);
+                    self.note(format!("Allowed by your settings: {title}"));
+                    let allow = true;
+                    send.push(Command::Answer { permission, allow });
                 } else {
                     let (title, arguments) =
                         (permission.title.clone(), permission.arguments.clone());
@@ -470,6 +484,7 @@ impl Chat {
     pub fn clear(&mut self) {
         *self = Self {
             changed: Some(0),
+            approval: self.approval,
             last_ask: self.last_ask,
             round: self.round + 1,
             ..Self::new()
@@ -727,6 +742,32 @@ mod tests {
         c.on_event(Event::Open);
         c.on_event(permission("c"));
         assert_eq!(shown(&c), last + 1);
+    }
+
+    #[test]
+    fn the_setting_to_allow_without_asking() {
+        let mut c = working();
+        c.approval = AgentApproval::AllowBrowser;
+        assert!(c.on_event(permission("restart")).is_empty());
+        let id = shown(&c);
+        c.answer(id, Verdict::Deny);
+        c.approval = AgentApproval::AllowAll;
+        let send = c.on_event(permission("restart"));
+        assert!(matches!(&send[..], [Command::Answer { allow: true, .. }]));
+        assert!(json_of(&c).contains("Allowed by your settings: restart"));
+        assert!(c.full_update()["permission"].is_null());
+        // Not after Stop.
+        c.stop();
+        assert!(refused(&c.on_event(permission("late")), "late"));
+        c.on_event(Event::Ended { stopped: true });
+        // The agent is told, and told again when it changes.
+        assert!(control(&mut c, true).contains("not to be asked"));
+        c.on_event(Event::Ended { stopped: false });
+        c.approval = AgentApproval::Ask;
+        assert!(control(&mut c, true).contains("The user approves"));
+        c.approval = AgentApproval::AllowAll;
+        c.clear();
+        assert_eq!(c.approval, AgentApproval::AllowAll);
     }
 
     fn control(c: &mut Chat, on: bool) -> String {

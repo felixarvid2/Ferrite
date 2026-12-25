@@ -70,6 +70,21 @@ pub struct Settings {
     pub mcp_enabled: bool,
     /// Also offer the MCP `evaluate` tool (run JavaScript in a page).
     pub mcp_allow_evaluate: bool,
+    /// What the system's agent (the panel) may do without asking.
+    pub agent_approval: AgentApproval,
+}
+
+/// When the user is asked before the panel's agent does something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentApproval {
+    /// Before it opens, clicks or types, and before each system tool.
+    #[default]
+    Ask,
+    /// Only before system tools.
+    AllowBrowser,
+    /// Never.
+    AllowAll,
 }
 
 impl Default for Settings {
@@ -106,6 +121,7 @@ impl Default for Settings {
             // The MCP edition is for AI clients: control is on from the start.
             mcp_enabled: ferrite_mcp::edition::MCP_EDITION,
             mcp_allow_evaluate: ferrite_mcp::edition::MCP_EDITION,
+            agent_approval: AgentApproval::Ask,
         }
     }
 }

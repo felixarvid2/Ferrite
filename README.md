@@ -62,7 +62,7 @@ Without the config file there is no button, menu item or shortcut.
   removed first. If the privacy rules cannot be read, nothing is sent. "Show what was sent" shows the
   exact prompt. Files under `never_read` and Ferrite's own pages are never shared. The footer names
   the provider that gets the question, or says that it is answered on this computer (`ai-local`).
-- **goose's own tools**: each use needs your approval, "Allow once" or "Deny". There is no "always allow", because
+- **goose's own tools**: each use needs your approval, "Allow once" or "Deny". The panel has no "always allow", because
   page text can try to trick the agent. Allow does nothing for the first 500 ms after the prompt
   appears.
 - **Conversations**: one per window, on its own connection. It is kept while the panel is closed.
@@ -85,6 +85,11 @@ Without the config file there is no button, menu item or shortcut.
   shows what is allowed, and "Ask again" takes it back. No answer within
   4 minutes means denied. If the element or the site changed while you decided, nothing is done. An
   element covered by another is not clicked.
+- **Without questions**: Settings > AI agent > "What it may do without asking" has "Nothing, always ask"
+  (the default), "Open pages, click and type" and "Everything, also system tools". It holds for all
+  conversations, also in tabs you hand over, and the panel says so. Nobody then checks what the agent
+  does before it happens, also when a page has tricked it. Stop works, and what is closed to the agent
+  stays closed. If goose itself runs in mode `auto` (`agent.toml`), it never asks about system tools.
 - Reading (snapshot, screenshot, list tabs), waiting and closing are not asked about, nor back, forward
   and reload in the agent's own window (in a tab you handed over they are). Text is redacted by the same rules as a shared page. Screenshots cannot be redacted.
 - **Stop** denies what is waiting and refuses calls that arrive late, also after the next question.

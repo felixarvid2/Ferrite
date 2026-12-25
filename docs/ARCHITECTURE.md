@@ -56,8 +56,25 @@ the same. The features that Alloy does not provide are implemented in Ferrite:
 JavaScript dialogs (alert, confirm, prompt) and the file chooser (GTK) come from
 CEF and were verified to work.
 
-Trade-offs of Alloy: no Chrome extensions, no Chrome password manager or
+Trade-offs of Alloy: Chrome extensions only in part (see below), no Chrome password manager or
 autofill UI, no Chrome print preview (the system print dialog is used).
+
+### Chrome extensions (tried, not supported yet)
+
+Tried with CEF 158 and a scratch prototype. Alloy tabs share the profile's extension system:
+
+- Work in Alloy tabs: content scripts, messages, `declarativeNetRequest`, `webRequest`, `storage`,
+  `scripting.executeScript`, `tabs.sendMessage` and `tabs.get` with a known id. uBlock Origin Lite blocked
+  ads and Dark Reader darkened pages. Bitwarden, Proton Pass, SponsorBlock and Tampermonkey started; what
+  they do was not tried.
+- Do not work, since Alloy tabs are in no Chrome tab strip: `tabs.query` and `windows.getAll` are empty,
+  `tabs.create` and `action.openPopup` fail. A popup opened as a page runs, but finds no active tab.
+- A Chrome-style window (`browser_host_create_browser`, `RuntimeStyle::CHROME`) in the same process shows
+  `chrome://extensions` and the Chrome Web Store. Installing from the store worked, with Chrome's own
+  permission dialog, and lasted after a restart. The extension ran in normal tabs, not in a private window.
+- Missing for real support: a toolbar button with the popup, answers to "which tab is active", context menu
+  items, and rules for AI windows, handed-over tabs and `ferrite://` pages. Automatic updates of
+  extensions were not tried.
 
 ## Threading and state
 
@@ -174,6 +191,9 @@ MCP edition (`core/src/agent/setup.rs`). Its source is `app/src/browser/agent.rs
   conversation", a lost connection and closing the window also end the grants, take back the tabs and close
   the port. The panel needs
   a goose with `loadSession` and HTTP MCP support, and says so otherwise.
+- **Without questions** (`Settings::agent_approval`): `AllowBrowser` skips the cards in `drive::approve`;
+  `AllowAll` also makes `Chat` answer goose's own requests with allow once, with a note in the
+  conversation, never after Stop. goose saves nothing, so the setting can be taken back at once.
 
 ## Internal pages and IPC
 

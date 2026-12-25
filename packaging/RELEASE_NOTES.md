@@ -17,6 +17,8 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
   Ferrite asks before each of these actions, and you can allow one kind for the conversation. Reading,
   waiting and closing are not asked about. Needs goose with `loadSession` and HTTP
   MCP support. The switch ends with the conversation.
+- Settings > AI agent > "What it may do without asking": nothing (the default), open pages, click and type,
+  or everything, also system tools.
 - AI control (MCP): a snapshot could contain the value of a password field that had no label. It never does
   now. A tab opened by a page that an AI controls can no longer download files.
 - Esc leaves a page's full screen. CEF left this to the app, so Ferrite did not leave it before.

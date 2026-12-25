@@ -372,7 +372,7 @@ function onAgent(u) {
     for (const e of u.entries) state.entries.push(e);
     dirtyFrom = Math.min(dirtyFrom, from);
   }
-  for (const k of ["status", "permission", "provider", "page", "control"]) if (u[k] !== undefined) state[k] = u[k];
+  for (const k of ["status", "permission", "provider", "page", "control", "approval"]) if (u[k] !== undefined) state[k] = u[k];
   if (u.theme !== undefined) { state.theme = u.theme; applyTheme(); }
   if (u.color_theme !== undefined) document.documentElement.dataset.color = u.color_theme;
   schedule();
@@ -478,8 +478,9 @@ function renderControl() {
   const c = state.control || {}, button = $("control"), on = !!c.on;
   button.disabled = !loaded || (!on && !!c.why);
   button.setAttribute("aria-checked", String(on));
-  const allowed = on && c.allowed || [];
-  $("control-state").textContent = on ? "In its own window, without your logins. " + (allowed.length ? "It asks, except about what you have allowed." : "It asks before it opens, clicks or types.")
+  const free = !!state.approval && state.approval !== "ask", allowed = on && !free && c.allowed || [];
+  $("unasked").hidden = state.approval !== "allow_all";
+  $("control-state").textContent = on ? "In its own window, without your logins. " + (free ? "It does not ask first." : allowed.length ? "It asks, except about what you have allowed." : "It asks before it opens, clicks or types.")
     : c.why || "Off: it cannot open, click or type anything";
   $("allowed").hidden = !allowed.length;
   $("allowed-text").textContent = "Allowed: " + visible(allowed.join("; "));

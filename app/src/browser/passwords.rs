@@ -1,5 +1,5 @@
-//! Proton Pass through the official `pass-cli` (the browser extension cannot run
-//! in CEF). The user logs in once in a terminal; Ferrite only runs the tool.
+//! Proton Pass through the official `pass-cli` (Ferrite does not support
+//! browser extensions). The user logs in once in a terminal; Ferrite only runs the tool.
 //!
 //! - The CLI always runs on a background thread (argv only, no shell, no stdin,
 //!   20 s timeout, output size limit). Results come back to the UI thread.

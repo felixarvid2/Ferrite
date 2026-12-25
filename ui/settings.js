@@ -9,6 +9,7 @@ async function load() {
     const v = settings[input.dataset.key];
     if (input.type === "checkbox") input.checked = !!v; else input.value = String(v);
   }
+  document.getElementById("agent-section").hidden = !r.agent;
   renderColors(r);
   renderExceptions();
   renderNeverSave();

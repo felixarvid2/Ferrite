@@ -323,10 +323,12 @@ fn asked(
     page: Result<Option<Page>, String>,
     ready_made: bool,
 ) {
+    let approval = s.settings.agent_approval;
     let Some(side) = side_of(s, win) else { return };
     if side.reading != Some(ask) {
         return; // stopped meanwhile
     }
+    side.chat.approval = approval;
     side.reading = None;
     let redactor = side
         .setup
@@ -378,11 +380,13 @@ fn connect(side: &mut Side, win: WinId) {
 }
 
 fn heard(s: &mut State, win: WinId, turn: u64, event: Event) {
+    let approval = s.settings.agent_approval;
     let Some(side) = side_of(s, win) else { return };
     if side.turn != turn {
         return;
     }
     let lost = matches!(event, Event::Lost(_));
+    side.chat.approval = approval;
     let was_open = side.chat.is_open();
     for c in side.chat.on_event(event) {
         side.send(c);
@@ -614,6 +618,7 @@ fn context(s: &State, win: WinId) -> Value {
     json!({
         "control": { "on": drive::is_on(s, win), "why": drive::obstacle(s, win),
                      "handed": handed, "tab": w.active, "allowed": drive::allowed(s, win) },
+        "approval": s.settings.agent_approval,
         "page": page,
         "provider": setup.map_or(Some("the agent"), |s| s.provider.as_deref()),
         "theme": s.settings.theme,

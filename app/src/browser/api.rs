@@ -486,6 +486,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             "profile": s.launch.profile,
             "profile_dir": s.paths.root,
             "private": private,
+            "agent": super::agent::here(),
             "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
             "color_themes": ColorTheme::all()
                 .iter()

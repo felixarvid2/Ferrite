@@ -101,6 +101,8 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
     closing the window also close the port (`drive::end`). In a handed-over tab back, forward, reload and
     `about:blank` are asked about too. The agent never moves the user's focus or front tab (`mcp::activate`), and
     text with invisible characters is refused, since the card could not show it.
+    The user can turn the cards off (`Settings::agent_approval`, default `Ask`; Ferrite's own pages can change
+    it, the panel cannot). That skips the questions only: ownership, `navigation_ok`, downloads, Stop and `may_act` must hold without them.
 
 ## Known weak spots to verify (not fixed)
 - `fresh` accepts `about:blank` (`scheme.rs:60`): a web page can `w = open('about:blank'); w.location = 'ferrite://settings'`
