@@ -80,7 +80,7 @@ body { font: 400 13px/1.35 var(--ui-font); }
 #bookmarks { height: 30px; padding: 0 6px 2px; }
 .bm { border-radius: var(--r); }
 .bm span { font-size: 12px; }
-#findbar, #prompts .prompt, #crashbar { background: var(--bar); border-top: 1px solid var(--line); }
+#findbar, #readerbar, #prompts .prompt, #crashbar { background: var(--bar); border-top: 1px solid var(--line); }
 #find-input { border-radius: var(--r); background: var(--field); box-shadow: none; }
 #find-input:focus { background: var(--field-focus); box-shadow: 0 0 0 2px var(--accent); }
 .pbtn { border-radius: var(--r); background: var(--hover); box-shadow: none; }

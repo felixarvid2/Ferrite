@@ -13,6 +13,8 @@ async function load() {
   renderColors(r);
   renderExceptions();
   renderNeverSave();
+  renderLanguages(r.spell_languages);
+  loadZoom();
   loadPerms();
   loadPass();
   loadMcp();
@@ -30,6 +32,32 @@ function renderColors(r) {
     applyColor(c.id);
     try { localStorage.setItem("ferrite-color", c.id); } catch (_) {}
   } })));
+}
+function renderLanguages(languages) {
+  const box = document.getElementById("spell-languages");
+  box.replaceChildren(...languages.map(l => {
+    const check = el("input", { type: "checkbox", value: l.code });
+    check.checked = settings.spellcheck_languages.includes(l.code);
+    check.disabled = !settings.spellcheck;
+    check.onchange = async () => {
+      const chosen = settings.spellcheck_languages.filter(c => c !== l.code);
+      if (check.checked) chosen.push(l.code);
+      settings = await api("settings_set", { patch: { spellcheck_languages: chosen } });
+    };
+    return el("label", {}, check, l.name);
+  }));
+}
+async function loadZoom() {
+  const sites = await api("zoom_sites");
+  const box = document.getElementById("zoom-sites");
+  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: "Sites with their own zoom" }), el("div", { class: "desc", text: "Cleared together with history." })))] : []),
+    ...sites.map(s => el("div", { class: "row hoverable" },
+      el("div", { class: "grow" }, el("div", { class: "title", text: s.host })),
+      el("span", { class: "muted", text: s.percent + "%" }),
+      el("button", { class: "icon-btn danger", title: "Use the default zoom", "aria-label": "Remove " + s.host, onclick: async () => {
+        await api("zoom_site_remove", { host: s.host });
+        loadZoom();
+      } }, icon("close")))));
 }
 function renderExceptions() {
   const box = document.getElementById("adblock-sites");
@@ -148,12 +176,14 @@ for (const input of document.querySelectorAll("[data-key]")) {
     catch (e) { alert(e.message); load(); }
     if (input.dataset.key.startsWith("proton_pass")) loadPass();
     if (input.dataset.key.startsWith("mcp_")) loadMcp();
+    if (input.dataset.key === "spellcheck") for (const c of document.querySelectorAll("#spell-languages input")) c.disabled = !input.checked;
     if (input.dataset.key === "theme") { try { localStorage.setItem("ferrite-theme", value); } catch (_) {} location.reload(); }
   });
 }
 document.getElementById("clearbtn").onclick = async () => {
   const g = id => document.getElementById(id).checked;
   const r = await api("clear_browsing_data", { history: g("c-history"), cookies: g("c-cookies"), cache: g("c-cache"), site_data: g("c-site"), downloads: g("c-downloads") });
+  loadZoom();
   alert("Cleared: " + (r.cleared.join(", ") || "nothing"));
 };
 load();

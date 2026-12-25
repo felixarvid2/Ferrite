@@ -2,7 +2,9 @@
 //! work to the browser state with [`later`]; only decisions CEF needs
 //! synchronously are made inline.
 
-use super::{commands, downloads, later, permissions, scheme, tabs, window, BrowserRef, State};
+use super::{
+    commands, downloads, later, permissions, reader, scheme, tabs, window, zoom, BrowserRef, State,
+};
 use crate::engine::{from_userfree, opt_str};
 use cef::*;
 use ferrite_core::commands::{is_escape, match_shortcut};
@@ -256,13 +258,28 @@ wrap_display_handler! {
                 super::inject::committed(&mut b, &url);
             }
             with_tab(id_of(&browser), move |s, tab| {
+                // In reader view the tab keeps the page's own address.
+                let shown = reader::shown_at(&url, tab);
+                let url = shown.as_ref().map_or(url, |(_, original)| original.clone());
+                let token = shown.map(|(token, _)| token);
                 if let Some(t) = s.tabs.get_mut(&tab) {
                     if t.url != url {
                         t.favicon = None;
                         t.cert_error = false;
                         t.secure = None;
+                        t.readerable = false;
                     }
-                    t.url = url;
+                    t.url = url.clone();
+                    t.reader = token;
+                }
+                if s.tabs.get(&tab).is_some_and(|t| t.reader.is_some()) {
+                    reader::apply_look(s, tab);
+                } else {
+                    zoom::committed(s, tab, &url);
+                    // Pages that change their address without loading.
+                    crate::engine::post_local_delayed(1500, move || {
+                        super::with_state(|s| reader::check(s, tab));
+                    });
                 }
                 super::mcp::auto_grant(s, tab);
                 tab_changed(s, tab);
@@ -281,9 +298,9 @@ wrap_display_handler! {
             with_tab(id_of(&browser), move |s, tab| {
                 let Some(t) = s.tabs.get_mut(&tab) else { return };
                 t.title = title.clone();
-                let (url, win) = (t.url.clone(), t.win);
+                let (url, win, reading) = (t.url.clone(), t.win, t.reader.is_some());
                 tab_changed(s, tab);
-                if !title.is_empty() {
+                if !title.is_empty() && !reading {
                     let _ = s.db_for(win).update_title(&url, &title);
                 }
             });
@@ -296,7 +313,7 @@ wrap_display_handler! {
             let icon = icon_urls.and_then(|l| crate::engine::read_string_list(l).into_iter().next());
             tracing::trace!("favicon {icon:?}");
             with_tab(id_of(&browser), move |s, tab| {
-                if let Some(t) = s.tabs.get_mut(&tab) {
+                if let Some(t) = s.tabs.get_mut(&tab).filter(|t| t.reader.is_none()) {
                     t.favicon = icon;
                 }
                 tab_changed(s, tab);
@@ -364,9 +381,24 @@ wrap_focus_handler! {
     struct FerriteFocus;
 
     impl FocusHandler {
+        // A new browser takes the keyboard when its page loads; the address
+        // bar's list must not.
+        fn on_set_focus(&self, browser: Option<&mut Browser>, _source: FocusSource) -> ::std::os::raw::c_int {
+            let mut browser = browser.cloned();
+            let list = browser_view_get_for_browser(browser.as_mut())
+                .is_some_and(|view| View::from(&view).id() == super::suggest::VIEW_ID);
+            i32::from(list)
+        }
+
         fn on_got_focus(&self, browser: Option<&mut Browser>) {
             let browser_id = id_of(&browser);
-            later(move |s| super::extensions::focus_moved(s, browser_id));
+            later(move |s| {
+                super::extensions::focus_moved(s, browser_id);
+                // Into a page: the address bar's list is done with.
+                if let (Some(_), Some(win)) = (s.tab_of_browser(browser_id), s.win_of_browser(browser_id)) {
+                    super::suggest::dismiss(s, win);
+                }
+            });
         }
     }
 }
@@ -427,7 +459,7 @@ wrap_life_span_handler! {
                 ClientKind::Ui | ClientKind::Content => {}
             }
             // The UI never opens popups; pages may not pop up internal pages.
-            if self.kind == ClientKind::Ui || scheme::is_internal(&url) {
+            if self.kind == ClientKind::Ui || scheme::is_internal(&url) || reader::is_reader(&url) {
                 return 1;
             }
             tabs::PENDING_POPUP_DISPOSITION.with(|p| p.set(Some(target_disposition)));
@@ -548,6 +580,15 @@ wrap_load_handler! {
             with_tab(id_of(&browser), move |s, tab| {
                 let Some(t) = s.tabs.get(&tab) else { return };
                 let (win, title) = (t.win, t.title.clone());
+                if reader::is_reader(&url) {
+                    if let Some(t) = s.tabs.get_mut(&tab) {
+                        t.secure = None;
+                    }
+                    reader::apply_look(s, tab);
+                    zoom::refresh(s);
+                    tab_changed(s, tab);
+                    return;
+                }
                 if http_status_code < 400 && !s.is_ephemeral(win) {
                     if let Err(err) = s.db.record_visit(&url, &title, ferrite_core::now_ms()) {
                         tracing::warn!("recording history failed: {err:#}");
@@ -563,11 +604,8 @@ wrap_load_handler! {
                 if let Some(t) = s.tabs.get_mut(&tab) {
                     t.secure = if t.url.starts_with("https:") { secure } else { None };
                 }
-                if let Some(zoom) = s.tabs.get(&tab).and_then(|t| t.host()).map(|h| h.zoom_level()) {
-                    if let Some(t) = s.tabs.get_mut(&tab) {
-                        t.zoom_percent = commands::zoom_percent(zoom);
-                    }
-                }
+                zoom::refresh(s);
+                reader::check(s, tab);
                 tab_changed(s, tab);
             });
         }
@@ -607,7 +645,9 @@ wrap_request_handler! {
             let is_main = frame.is_main() != 0;
             if self.kind == ClientKind::Ui {
                 // Ferrite's own views only ever show their own page.
-                let ok = target.starts_with(window::UI_URL) || target == window::AGENT_URL;
+                let ok = target.starts_with(window::UI_URL)
+                    || target == window::AGENT_URL
+                    || target == super::suggest::URL;
                 if !ok {
                     tracing::warn!("blocked UI navigation to {target}");
                 }
@@ -631,6 +671,9 @@ wrap_request_handler! {
                     return 1;
                 }
                 _ => {}
+            }
+            if !is_main && reader::is_reader(&target) {
+                return 1;
             }
             if !scheme::navigation_allowed(&current, &target, is_main) {
                 tracing::warn!("blocked navigation from {current:?} to internal page {target}");
@@ -660,7 +703,7 @@ wrap_request_handler! {
         ) -> ::std::os::raw::c_int {
             // Middle/ctrl-click on links.
             let url = opt_str(target_url);
-            if self.kind == ClientKind::Ui || scheme::is_internal(&url) {
+            if self.kind == ClientKind::Ui || scheme::is_internal(&url) || reader::is_reader(&url) {
                 return 1;
             }
             match self.kind {
@@ -775,6 +818,12 @@ wrap_request_handler! {
                     }
                 }
                 Some(BrowserRef::Extension(_)) => super::extensions::close_popup(s),
+                Some(BrowserRef::Suggest(win)) => {
+                    let browser = s.windows.get(&win).and_then(|w| w.suggest.browser.clone());
+                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                        frame.load_url(Some(&crate::engine::cef_str(super::suggest::URL)));
+                    }
+                }
                 None => {}
             });
         }
@@ -815,10 +864,20 @@ wrap_keyboard_handler! {
                         return 1;
                     }
                 }
-                // Close the find bar if it is open; otherwise the page gets Esc.
+                // Close the find bar if it is open, else leave reader view;
+                // otherwise the page gets Esc.
+                let content = self.kind == ClientKind::Content;
                 later(move |s| {
-                    if let Some(win) = s.win_of_browser(browser_id) {
+                    let Some(win) = s.win_of_browser(browser_id) else { return };
+                    let tab = s.tab_of_browser(browser_id).filter(|_| content);
+                    let finding = s
+                        .active_tab(win)
+                        .and_then(|t| s.tabs.get(&t))
+                        .is_some_and(|t| t.find.open);
+                    if finding {
                         commands::close_find_if_open(s, win);
+                    } else if let Some(tab) = tab {
+                        reader::leave(s, tab);
                     }
                 });
                 return 0;

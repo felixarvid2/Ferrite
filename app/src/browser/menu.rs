@@ -30,6 +30,7 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (11, "Full screen\tF11", Some(Command::Fullscreen)),
     (0, "", None),
     (12, "Find in page…\tCtrl+F", Some(Command::Find)),
+    (READER_ITEM, "Reader view\tF9", Some(Command::ReaderMode)),
     (13, "Print…\tCtrl+P", Some(Command::Print)),
     (14, "View page source\tCtrl+U", Some(Command::ViewSource)),
     (15, "Developer tools\tF12", Some(Command::DevTools)),
@@ -42,6 +43,9 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (16, "Settings", Some(Command::Settings)),
     (17, "Quit\tCtrl+Shift+Q", Some(Command::Quit)),
 ];
+
+/// Menu id of reader view (only on a page that can be read).
+const READER_ITEM: i32 = 21;
 
 /// Menu id of the window with the extensions (only where they run).
 const EXTENSIONS_ITEM: i32 = 20;
@@ -75,6 +79,7 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
         } else if match *id {
             AGENT_ITEM => super::agent::offered(w.private, w.ai.is_some()),
             EXTENSIONS_ITEM => super::extensions::offered(w.private, w.ai.is_some()),
+            READER_ITEM => w.active.is_some_and(|t| super::reader::offered(s, t)),
             _ => true,
         } {
             model.add_item(*id, Some(&cef_str(label)));

@@ -19,7 +19,9 @@
     <div class="row" id="color-row" hidden><div class="grow"><div>Colour</div><div class="desc">Accent and tint of tabs, toolbar and these pages.</div></div><div class="swatches" id="colors" role="radiogroup" aria-label="Colour"></div></div>
     <div class="row"><div class="grow"><div>Show bookmarks bar</div><div class="desc">Keep your favourite sites one click away under the address bar.</div></div><input type="checkbox" class="switch" data-key="show_bookmarks_bar"></div>
     <div class="row"><div class="grow"><div>Use system title bar</div><div class="desc">Show the desktop's title bar instead of placing tabs in the window frame. Applies to new windows.</div></div><input type="checkbox" class="switch" data-key="system_titlebar"></div>
+    <div class="row"><div class="grow"><div>Default zoom</div><div class="desc">For sites you have not zoomed yourself. Takes effect the next time Ferrite starts.</div></div><select data-key="default_zoom_percent" data-number aria-label="Default zoom"><option value="80">80%</option><option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></div>
     <div class="row"><div class="grow"><div>Vertical tabs</div><div class="desc">Show tabs in a sidebar on the left instead of above the address bar. Applies to new windows.</div></div><input type="checkbox" class="switch" data-key="vertical_tabs"></div>
+    <div id="zoom-sites"></div>
   </div>
   <h2>On startup</h2>
   <div class="card">
@@ -31,6 +33,11 @@
   <div class="card">
     <div class="row"><div class="grow"><div>Search engine</div><div class="desc">Used when you type a search in the address bar.</div></div><select data-key="search_engine" id="engines"></select></div>
     <div class="row"><div class="grow"><div>Custom search URL</div><div class="desc">Use %s where the query goes. Only used when the engine is Custom.</div></div><input data-key="custom_search_url" style="width:280px" placeholder="https://example.com/search?q=%s" spellcheck="false"></div>
+  </div>
+  <h2>Languages</h2>
+  <div class="card">
+    <div class="row"><div class="grow"><div>Check spelling</div><div class="desc">Underlines misspelled words where you write. The checking happens on this computer and your text is never sent anywhere. Each dictionary is downloaded from Google&rsquo;s servers (redirector.gvt1.com) the first time its language is chosen.</div></div><input type="checkbox" class="switch" data-key="spellcheck" aria-label="Check spelling"></div>
+    <div class="row" style="flex-wrap:wrap;gap:8px 22px;padding:14px 16px" id="spell-languages" role="group" aria-label="Spell checking languages"></div>
   </div>
   <h2>Downloads</h2>
   <div class="card">

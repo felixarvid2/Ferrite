@@ -60,6 +60,8 @@ pub enum Command {
     AskAgent,
     /// The window with the user's Chrome extensions.
     Extensions,
+    /// Show the article of the page in reader view, or leave it.
+    ReaderMode,
     Quit,
 }
 
@@ -77,6 +79,7 @@ const VK_F3: i32 = 0x72;
 const VK_F4: i32 = 0x73;
 const VK_F5: i32 = 0x74;
 const VK_F6: i32 = 0x75;
+const VK_F9: i32 = 0x78;
 const VK_F11: i32 = 0x7A;
 const VK_F12: i32 = 0x7B;
 const VK_OEM_PLUS: i32 = 0xBB;
@@ -129,6 +132,8 @@ pub fn match_shortcut(key_code: i32, modifiers: u32) -> Option<Command> {
         (x, k) if (x == p || x == p | SHIFT) && (k == VK_OEM_PLUS || k == VK_ADD) => ZoomIn,
         (x, k) if x == p && (k == VK_OEM_MINUS || k == VK_SUBTRACT) => ZoomOut,
         (x, k) if x == p && (k == key('0') || k == VK_NUMPAD0) => ZoomReset,
+        (0, VK_F9) => ReaderMode,
+        (x, k) if x == p | ALT && k == key('R') => ReaderMode,
         (0, VK_F11) => Fullscreen,
         (0, VK_F12) => DevTools,
         (x, k) if x == p | SHIFT && (k == key('I') || k == key('J')) => DevTools,
@@ -202,6 +207,11 @@ mod tests {
             Some(Command::AskAgent)
         );
         assert_eq!(match_shortcut(k('A'), PRIMARY), None);
+        assert_eq!(match_shortcut(VK_F9, 0), Some(Command::ReaderMode));
+        assert_eq!(
+            match_shortcut(k('R'), PRIMARY | ALT),
+            Some(Command::ReaderMode)
+        );
     }
 
     #[test]

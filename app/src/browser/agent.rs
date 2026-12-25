@@ -433,6 +433,9 @@ fn may_share(url: &str, setup: Option<&Setup>) -> Result<bool, &'static str> {
 }
 
 fn shareable(t: &Tab, setup: Option<&Setup>) -> Result<bool, &'static str> {
+    if t.reader.is_some() {
+        return Ok(false);
+    }
     match may_share(&t.url, setup)? {
         true if t.crashed || t.browser.is_none() => Err("The page is not loaded."),
         yes => Ok(yes),

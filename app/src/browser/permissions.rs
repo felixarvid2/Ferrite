@@ -118,6 +118,17 @@ fn request(
         reply.send(false);
         return;
     }
+    // Reader view never asks. Its pictures may come from the local network
+    // only when the article itself did.
+    if super::reader::is_reader(&origin) {
+        let local = s
+            .tabs
+            .get(&tab)
+            .is_some_and(|t| ferrite_core::reader::is_local(&t.url));
+        let network = |p: &String| p == "local_network" || p == "loopback_network";
+        reply.send(local && !perms.is_empty() && perms.iter().all(network));
+        return;
+    }
     let origin = ferrite_core::omnibox::origin_of(&origin).unwrap_or(origin);
     if let Some(allow) = stored_decision(s, win, &origin, &perms) {
         reply.send(allow);

@@ -22,12 +22,17 @@ pub mod mcp;
 pub mod menu;
 pub mod passwords;
 pub mod permissions;
+pub mod prefs;
+pub mod reader;
 pub mod scheme;
 pub mod session;
+pub mod spellcheck;
+pub mod suggest;
 pub mod tabs;
 pub mod theme;
 pub mod updates;
 pub mod window;
+pub mod zoom;
 
 use crate::engine::{self, cef_str};
 use crate::LaunchOptions;
@@ -76,6 +81,11 @@ pub struct Tab {
     pub crashed: bool,
     pub closing: bool,
     pub zoom_percent: u32,
+    pub zoom_default: u32,
+    /// Set while the tab shows the reader view of `url` (the token).
+    pub reader: Option<String>,
+    /// The page looks like an article.
+    pub readerable: bool,
     pub find: FindState,
     pub media_video: bool,
     pub media_audio: bool,
@@ -134,6 +144,8 @@ pub struct Win {
     pub row: Option<Panel>,
     /// The AI agent's panel, made the first time it is opened.
     pub agent: agent::Side,
+    /// The address bar's suggestion list.
+    pub suggest: suggest::Suggest,
     pub content: Panel,
     pub tabs: Vec<TabId>,
     pub active: Option<TabId>,
@@ -163,6 +175,8 @@ pub enum BrowserRef {
     Agent(WinId),
     /// The popup of a Chrome extension: may not use the API at all.
     Extension(WinId),
+    /// The address bar's suggestion list: may only use `suggest_*`.
+    Suggest(WinId),
 }
 
 pub struct State {
@@ -199,6 +213,9 @@ pub struct State {
     pub live_browsers: usize,
     /// Proton Pass login cache (no passwords).
     pub passwords: passwords::Store,
+    pub zoom: zoom::Zoom,
+    /// Reader view's look as chosen in a private window (never saved).
+    pub private_reader: Option<ferrite_core::reader::Prefs>,
 }
 
 thread_local! {
@@ -297,6 +314,8 @@ pub fn start() {
         last_window_focus: None,
         live_browsers: 0,
         passwords: passwords::Store::default(),
+        zoom: zoom::Zoom::default(),
+        private_reader: None,
     };
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 
@@ -318,6 +337,9 @@ pub fn start() {
             passwords::tick(s);
         }
         theme::apply_to_context(s, None);
+        spellcheck::apply(s, None);
+        zoom::start(s);
+        reader::publish(s);
         session::restore_or_open(s, &launch);
         mcp::apply_settings(s);
         extensions::start(s);
@@ -436,7 +458,10 @@ impl State {
     pub fn win_of_browser(&self, browser_id: i32) -> Option<WinId> {
         match self.browsers.get(&browser_id)? {
             BrowserRef::Tab(t) => self.tabs.get(t).map(|t| t.win),
-            BrowserRef::Ui(w) | BrowserRef::Agent(w) | BrowserRef::Extension(w) => Some(*w),
+            BrowserRef::Ui(w)
+            | BrowserRef::Agent(w)
+            | BrowserRef::Extension(w)
+            | BrowserRef::Suggest(w) => Some(*w),
         }
     }
 
@@ -540,6 +565,7 @@ impl State {
                 if let Some(ctx) = &ctx {
                     scheme::register(Some(ctx));
                     theme::apply_to_context(self, Some(ctx));
+                    spellcheck::apply(self, Some(ctx));
                 }
                 self.ai_contexts.extend(ctx.map(|ctx| (who, ctx)));
             }
@@ -559,6 +585,7 @@ impl State {
             if let Some(ctx) = &ctx {
                 scheme::register(Some(ctx));
                 theme::apply_to_context(self, Some(ctx));
+                spellcheck::apply(self, Some(ctx));
             }
             self.private_context = ctx;
         }

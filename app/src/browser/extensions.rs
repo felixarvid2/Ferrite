@@ -200,9 +200,11 @@ pub fn open_popup(s: &mut State, win: WinId, id: &str, x: i32, y: i32) {
     if !is_page_of(&popup_url, &extension.id) {
         return;
     }
-    let tab = s
-        .active_tab(win)
-        .filter(|t| s.tabs.get(t).is_some_and(|t| !scheme::is_internal(&t.url)));
+    let tab = s.active_tab(win).filter(|t| {
+        s.tabs
+            .get(t)
+            .is_some_and(|t| !scheme::is_internal(&t.url) && t.reader.is_none())
+    });
     let link = Link {
         own_id: None,
         script: String::new(),

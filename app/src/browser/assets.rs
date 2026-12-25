@@ -18,6 +18,10 @@ ui_files!(
     "agent.html",
     "agent.css",
     "agent.js",
+    "suggest.html",
+    "suggest.css",
+    "suggest.js",
+    "reader.css",
     "common.css",
     "common.js",
     "firefox-common.css",
@@ -70,6 +74,13 @@ pub fn get(name: &str) -> Option<Vec<u8>> {
                 append(&mut bytes, raw("firefox-common.css"));
                 append(&mut bytes, Some(ColorTheme::css_vars().into_bytes()));
                 append(&mut bytes, raw("color-themes-common.css"));
+            }
+            "suggest.css" => {
+                // The strip's colours first, then the list's own rules.
+                let mut all = get("chrome.css")?;
+                all.push(b'\n');
+                all.extend_from_slice(&bytes);
+                bytes = all;
             }
             "chrome.css" => {
                 append(&mut bytes, raw("firefox-chrome.css"));

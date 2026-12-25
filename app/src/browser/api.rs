@@ -2,8 +2,8 @@
 //! Only reachable from ferrite:// documents (see `scheme`).
 
 use super::{
-    commands, downloads, import, menu, passwords, permissions, tabs, window, BrowserRef, State,
-    WinId, NEW_TAB_URL,
+    commands, downloads, import, menu, passwords, permissions, reader, spellcheck, suggest, tabs,
+    window, zoom, BrowserRef, State, WinId, NEW_TAB_URL,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use cef::*;
@@ -67,7 +67,9 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             "tab": t.id,
             "url": t.url,
             "display_url": display_url(&t.url),
-            "security": if t.cert_error || t.secure == Some(false) {
+            "security": if t.reader.is_some() {
+                json!("reader")
+            } else if t.cert_error || t.secure == Some(false) {
                 json!("error")
             } else {
                 serde_json::to_value(security_level(&t.url)).unwrap_or_default()
@@ -77,6 +79,9 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             "can_back": t.can_back,
             "can_forward": t.can_forward,
             "zoom": t.zoom_percent,
+            "zoom_default": t.zoom_default,
+            "reader": t.reader.is_some(),
+            "readerable": t.readerable && reader::offered(s, t.id),
             "bookmarked": bookmarked,
             "find": t.find,
             "crashed": t.crashed,
@@ -89,7 +94,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     } else {
         Value::Null
     };
-    let blocking = active.map(|t| {
+    let blocking = active.filter(|t| t.reader.is_none()).map(|t| {
         let site = ferrite_core::blocker::site_key(&t.url);
         let excepted = ferrite_core::blocker::is_exception(&s.settings.adblock_exceptions, &t.url);
         json!({
@@ -122,8 +127,11 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         "closed_tabs": w.closed_tabs.len(),
         "frameless": !s.settings.system_titlebar,
         "vertical_tabs": w.side_view.is_some(),
+        "reader_prefs": active
+            .filter(|t| t.reader.is_some())
+            .map(|_| reader::prefs(s, w.private)),
         "passwords": active.map_or(0, |t| {
-            if t.ai == Control::None { s.passwords.count_for(&t.url) } else { 0 }
+            if t.ai == Control::None && t.reader.is_none() { s.passwords.count_for(&t.url) } else { 0 }
         }),
         "pass_save": passwords::prompt_json(s, w.active),
         "agent": super::agent::offered(w.private, w.ai.is_some()).then_some(w.agent.open),
@@ -147,6 +155,10 @@ const UI_ONLY: &[&str] = &[
     "blocking_menu",
     "pass_save_answer",
     "ai_stop",
+    "reader_prefs",
+    "suggest_prepare",
+    "suggest_show",
+    "suggest_hide",
 ];
 
 /// Reject tab ids that belong to another window (or to no tab at all).
@@ -181,6 +193,14 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
     }
     if let Some(command) = command.strip_prefix("agent_") {
         return super::agent::handle(s, win, command, &args);
+    }
+    // The suggestion list shows addresses and titles from history: like the
+    // agent's panel it gets its own commands and no others.
+    if matches!(caller, BrowserRef::Suggest(_)) {
+        return match command.strip_prefix("suggest_") {
+            Some(command) => suggest::handle(s, win, command, &args),
+            None => bail!("'{command}' is not available here"),
+        };
     }
     if UI_ONLY.contains(&command) && !is_ui {
         bail!("'{command}' is only available to the browser UI");
@@ -231,7 +251,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 tabs::new_tab(s, win, &url, opts);
             } else if let Some(tab) = match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) | BrowserRef::Agent(_) | BrowserRef::Extension(_) => active,
+                BrowserRef::Ui(_)
+                | BrowserRef::Agent(_)
+                | BrowserRef::Extension(_)
+                | BrowserRef::Suggest(_) => active,
             } {
                 super::mcp::user_navigates(s, tab);
                 tabs::load_url(s, tab, &url);
@@ -263,7 +286,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "close_tab" => {
             let tab = tab_arg(&args).or(match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) | BrowserRef::Agent(_) | BrowserRef::Extension(_) => active,
+                BrowserRef::Ui(_)
+                | BrowserRef::Agent(_)
+                | BrowserRef::Extension(_)
+                | BrowserRef::Suggest(_) => active,
             });
             if let Some(tab) = tab {
                 let tab = tab_in_window(s, win, tab)?;
@@ -382,7 +408,28 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             }
             Value::Null
         }
-        "suggest" => suggest(s, win, arg_str(&args, "text")?),
+        "suggest" => suggestions(s, win, arg_str(&args, "text")?),
+        "suggest_prepare" => {
+            suggest::prepare(s, win);
+            Value::Null
+        }
+        "suggest_show" => {
+            suggest::show(s, win, &args);
+            Value::Null
+        }
+        "suggest_hide" => {
+            suggest::hide(s, win);
+            Value::Null
+        }
+        "reader_prefs" => {
+            reader::set_prefs(s, win, args.get("patch").unwrap_or(&Value::Null))?;
+            Value::Null
+        }
+        "zoom_sites" => zoom::list(),
+        "zoom_site_remove" => {
+            zoom::remove(s, arg_str(&args, "host")?);
+            Value::Null
+        }
         "permission" => {
             permissions::decide(
                 s,
@@ -423,6 +470,9 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             };
             if from == 0 {
                 s.db_for(win).clear_history()?;
+                if !s.is_ephemeral(win) {
+                    zoom::clear(s);
+                }
             } else {
                 s.db_for(win).delete_history_range(from, now + 1)?;
             }
@@ -497,6 +547,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             "private": private,
             "agent": super::agent::here(),
             "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
+            "spell_languages": ferrite_core::spell::LANGUAGES
+                .iter()
+                .map(|(code, name)| json!({ "code": code, "name": name }))
+                .collect::<Vec<_>>(),
             "color_themes": ColorTheme::all()
                 .iter()
                 .map(|c| json!({ "id": c.id(), "name": c.name() }))
@@ -505,6 +559,10 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "settings_set" => {
             let before_look = (s.settings.theme, s.settings.color_theme);
             let before_exceptions = s.settings.adblock_exceptions.clone();
+            let before_spelling = (
+                s.settings.spellcheck,
+                s.settings.spellcheck_languages.clone(),
+            );
             let (was_pass, old_cli) = (s.settings.proton_pass, s.settings.proton_pass_cli.clone());
             s.settings
                 .apply_patch(args.get("patch").unwrap_or(&Value::Null))?;
@@ -544,6 +602,16 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                     super::theme::apply_to_context(s, Some(&ctx));
                 }
             }
+            if before_spelling
+                != (
+                    s.settings.spellcheck,
+                    s.settings.spellcheck_languages.clone(),
+                )
+            {
+                spellcheck::apply_all(s);
+            }
+            zoom::apply_default(s);
+            reader::restyle(s);
             passwords::settings_changed(s, was_pass, &old_cli);
             super::mcp::apply_settings(s);
             s.mark_all_dirty();
@@ -594,7 +662,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
     })
 }
 
-fn suggest(s: &State, win: WinId, text: &str) -> Value {
+fn suggestions(s: &State, win: WinId, text: &str) -> Value {
     let text = text.trim();
     if text.is_empty() {
         return json!({ "inline": null, "items": [] });
@@ -630,6 +698,10 @@ fn clear_browsing_data(s: &mut State, win: WinId, args: &Value) -> Result<Value>
     let mut done = Vec::new();
     if arg_bool(args, "history") {
         s.db_for(win).clear_history()?;
+        // Sites with a zoom of their own have been visited.
+        if !s.is_ephemeral(win) {
+            zoom::clear(s);
+        }
         done.push("history");
     }
     if arg_bool(args, "cookies") {

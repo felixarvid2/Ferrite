@@ -562,7 +562,7 @@ fn toast(s: &State, win: WinId, msg: &str) {
 fn tab_target(s: &State, tab: TabId) -> Option<(i32, String)> {
     let t = s.tabs.get(&tab)?;
     // Never fill (or fetch codes for) a tab the AI controls.
-    if t.ai != ferrite_mcp::policy::Control::None {
+    if t.ai != ferrite_mcp::policy::Control::None || t.reader.is_some() {
         return None;
     }
     let b = t.browser.as_ref()?;
