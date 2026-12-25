@@ -460,7 +460,8 @@ wrap_load_handler! {
             if self.kind == ClientKind::Ui {
                 let browser_id = id_of(&browser);
                 later(move |s| {
-                    if let Some(win) = s.win_of_browser(browser_id) {
+                    // (The agent's panel asks for its state itself.)
+                    if let Some(BrowserRef::Ui(win)) = s.browsers.get(&browser_id).copied() {
                         ui_loaded(s, win);
                     }
                 });
@@ -528,8 +529,8 @@ wrap_request_handler! {
             let current = from_userfree(&frame.url());
             let is_main = frame.is_main() != 0;
             if self.kind == ClientKind::Ui {
-                // The UI strip only ever shows its own page.
-                let ok = target.starts_with(window::UI_URL);
+                // Ferrite's own views only ever show their own page.
+                let ok = target.starts_with(window::UI_URL) || target == window::AGENT_URL;
                 if !ok {
                     tracing::warn!("blocked UI navigation to {target}");
                 }
@@ -651,6 +652,12 @@ wrap_request_handler! {
                         frame.load_url(Some(&crate::engine::cef_str(window::UI_URL)));
                     }
                 }
+                Some(BrowserRef::Agent(win)) => {
+                    let browser = s.windows.get(&win).and_then(|w| w.agent.browser.clone());
+                    if let Some(frame) = browser.and_then(|b| b.main_frame()) {
+                        frame.load_url(Some(&crate::engine::cef_str(window::AGENT_URL)));
+                    }
+                }
                 None => {}
             });
         }
@@ -677,6 +684,14 @@ wrap_keyboard_handler! {
             let browser_id = id_of(&browser);
             tracing::trace!("key code={} mods={:#x}", event.windows_key_code, event.modifiers);
             if is_escape(event.windows_key_code, event.modifiers) {
+                // Esc always leaves a page's full screen (CEF leaves that to us),
+                // and the page does not get the key.
+                if let Some(host) = browser.as_ref().and_then(|b| b.host()) {
+                    if self.kind != ClientKind::Ui && host.is_fullscreen() != 0 {
+                        host.exit_fullscreen(1);
+                        return 1;
+                    }
+                }
                 // Close the find bar if it is open; otherwise the page gets Esc.
                 later(move |s| {
                     if let Some(win) = s.win_of_browser(browser_id) {
@@ -689,6 +704,9 @@ wrap_keyboard_handler! {
                 return 0;
             };
             let _ = self.kind;
+            if command == commands::Command::AskAgent && !super::agent::here() {
+                return 0; // no agent: the key belongs to the page
+            }
             later(move |s| {
                 if let Some(win) = s.win_of_browser(browser_id) {
                     commands::exec(s, win, command);
@@ -826,8 +844,8 @@ wrap_drag_handler! {
             let browser_id = id_of(&browser);
             later(move |s| {
                 // Only the top strip defines the window's drag regions.
-                let from_side = s.windows.values().any(|w| w.side_browser.as_ref().is_some_and(|b| b.identifier() == browser_id));
-                if from_side {
+                let from_strip = s.windows.values().any(|w| w.ui_browser.as_ref().is_some_and(|b| b.identifier() == browser_id));
+                if !from_strip {
                     return;
                 }
                 if let Some(window) = s.win_of_browser(browser_id).and_then(|w| s.windows.get(&w)).and_then(|w| w.window.clone()) {

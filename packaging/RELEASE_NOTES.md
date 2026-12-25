@@ -4,6 +4,16 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 <!-- security-update -->
 <!-- /security-update -->
 
+## New in 0.7.0
+
+- Agent panel on systems with the LFS AI agent (`/etc/ai/agent.toml`): a panel right of the page asks
+  goose, the same agent as the terminal and file manager, about the page or the selection. Open it with
+  Ctrl+Shift+A, the toolbar button or the menu. Nothing is sent until you ask. Then the question and the
+  page's title, address, selection and visible text are sent, unless you untick the page, with passwords,
+  keys and the `[privacy]` patterns removed. Each tool use needs "Allow once" or "Deny". Without the
+  config file there is no panel.
+- Esc leaves a page's full screen. CEF left this to the app, so Ferrite did not leave it before.
+
 ## New in 0.6.1
 
 - Colour themes: Settings > Appearance > Colour has nine colours (Default,

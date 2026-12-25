@@ -34,8 +34,44 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
   exists and offers a link in the menu and on `ferrite://about/`. It sends one
   anonymous request with the user agent `Ferrite/<version>` and installs
   nothing. Turn it off in Settings > Privacy and security (Check for updates).
+- On a computer of the LFS system, a side panel asks the system's AI agent (goose)
+  about the page or the selection. It is shown only when the system has
+  `/etc/ai/agent.toml`. See "Asking the system's agent" below.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
+
+## Asking the system's agent
+
+On a computer of the LFS system ([felixarvid2/LFS](https://github.com/felixarvid2/LFS)), the agent
+panel talks to the same AI agent that its terminal and file manager use: goose, through `goose serve`
+over ACP (JSON-RPC over WebSocket, `ws://host:port/acp`). It uses the same settings and secret.
+
+The panel needs `/etc/ai/agent.toml` (or `$AI_AGENT_CONFIG`) and the secret in
+`/etc/ai/client/goose-secret` (or `$AI_ACP_SECRET`). Your user must be in the group `ai-users`.
+Without the config file there is no button, menu item or shortcut.
+
+- **Open**: the toolbar button, `Ctrl+Shift+A`, the menu item "Ask the agent", or right-click a
+  selection and choose "Ask the agent about “…”". The panel is right of the page. Enter sends,
+  Shift+Enter starts a new line.
+- **Buttons**: "Summarise this page", "Explain the selected text" and "Translate this page". They ask
+  for the answer in the language of the system locale.
+- **What is sent**: nothing until you ask. Then the question and, unless you untick it, the active
+  tab's title, address (without user name, password and fragment), selection (up to 8 000 characters)
+  and visible text (up to 24 000 characters) of the main frame, read at that moment. Values of input
+  fields are not included. Passwords, keys, tokens and the patterns in `[privacy]` of `agent.toml` are
+  removed first. If the privacy rules cannot be read, nothing is sent. "Show what was sent" shows the
+  exact prompt. Files under `never_read` and Ferrite's own pages are never shared. The footer names
+  the provider that gets the question, or says that it is answered on this computer (`ai-local`).
+- **Tools**: each use needs your approval, "Allow once" or "Deny". There is no "always allow", because
+  page text can try to trick the agent. Allow does nothing for the first 500 ms after the prompt
+  appears.
+- **Conversations**: one per window, on its own connection. It is kept while the panel is closed.
+  "New conversation" starts over. There is no panel in private windows, AI windows or Ferrite-mcp.
+  goose keeps its conversations on disk; Ferrite does not save any of them.
+- **Answers**: Markdown, shown without HTML. Images are never loaded. Only http(s) links are clickable;
+  they open in a new tab, and the host is shown when the link text hides it.
+- The agent cannot see or control the browser through this panel. That is MCP, which is separate
+  (see below).
 
 ## Controlling Ferrite from an AI (MCP)
 
@@ -241,6 +277,7 @@ On Linux and Windows, `Ctrl` is the modifier. On macOS, `Cmd` is used.
 | Developer tools | `F12`, `Ctrl+Shift+I` |
 | View source | `Ctrl+U` |
 | Print | `Ctrl+P` |
+| Ask the agent (panel, only on LFS systems with `agent.toml`) | `Ctrl+Shift+A` |
 | Quit | `Ctrl+Shift+Q` |
 
 ## Packages (.deb / AppImage)
@@ -305,6 +342,8 @@ core/                 ferrite-core: pure Rust, no CEF
   src/closed_tabs.rs  closed-tab stack (25 per window)
   src/profile.rs      profile directory layout
   src/blocker.rs      ad and tracker blocking (adblock crate; off by default)
+  src/agent/          system AI agent: ACP over WebSocket (acp.rs, link.rs), prompts and
+                      redaction (question.rs, redact.rs), setup from agent.toml (setup.rs), chat state (chat.rs)
   settings JSON and the keyboard shortcut table are also in core/src
 app/                  the `ferrite` binary: CEF integration
   src/main.rs         command line and startup

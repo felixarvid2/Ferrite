@@ -6,8 +6,11 @@
 //! └── content Panel    (FillLayout; one BrowserView per tab, only the
 //!                       active one visible)
 //! ```
+//!
+//! With vertical tabs or the AI agent the content sits in a horizontal box:
+//! `[tab sidebar | content | agent panel]`.
 
-use super::{later, next_id, tabs, theme, with_state, BrowserRef, State, Win, WinId};
+use super::{agent, later, next_id, tabs, theme, with_state, BrowserRef, State, Win, WinId};
 use crate::engine::{self, cef_str};
 use cef::*;
 use ferrite_core::closed_tabs::ClosedTabs;
@@ -20,8 +23,12 @@ const RESIZE_BORDER: i32 = 4;
 pub const UI_URL: &str = "ferrite://app/chrome.html";
 /// The same UI page in sidebar (vertical tabs) mode.
 pub const SIDE_URL: &str = "ferrite://app/chrome.html#side";
+/// The AI agent's panel.
+pub const AGENT_URL: &str = "ferrite://app/agent.html";
 /// Width of the vertical-tabs sidebar.
 const SIDE_WIDTH: i32 = 240;
+/// Width of the AI agent's panel.
+const AGENT_WIDTH: i32 = 380;
 /// Height of the UI strip before the page reports its real height.
 const INITIAL_UI_HEIGHT: i32 = 78;
 
@@ -86,7 +93,7 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     let settings = browser_settings(s);
 
     let mut ui_client = s.ui_client.clone();
-    let mut ui_delegate = UiViewDelegate::new(id, height.clone(), false);
+    let mut ui_delegate = UiViewDelegate::new(id, height.clone(), Role::Strip);
     let Some(ui_view) = browser_view_create(
         Some(&mut ui_client),
         Some(&cef_str(UI_URL)),
@@ -107,12 +114,22 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     content.set_to_fill_layout();
     content.set_background_color(theme::window_background(&s.settings));
 
-    // Vertical tabs: [sidebar | content] in a horizontal box below the toolbar.
+    // [tab sidebar | content | agent panel] in a horizontal box below the toolbar.
     let mut side_view = None;
-    let mut body = content.clone();
-    if s.settings.vertical_tabs {
+    let mut row = None;
+    if s.settings.vertical_tabs || agent::offered(init.private, init.ai) {
+        row = panel_create(None);
+    }
+    let layout = row.as_ref().and_then(|row| {
+        row.set_to_box_layout(Some(&BoxLayoutSettings {
+            horizontal: 1,
+            cross_axis_alignment: AxisAlignment::STRETCH,
+            ..Default::default()
+        }))
+    });
+    if let (true, Some(row)) = (s.settings.vertical_tabs, &row) {
         let mut side_client = s.ui_client.clone();
-        let mut side_delegate = UiViewDelegate::new(id, Rc::new(Cell::new(0)), true);
+        let mut side_delegate = UiViewDelegate::new(id, Rc::new(Cell::new(0)), Role::Side);
         let side = browser_view_create(
             Some(&mut side_client),
             Some(&cef_str(SIDE_URL)),
@@ -121,24 +138,20 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             ctx.as_mut(),
             Some(&mut side_delegate),
         );
-        if let (Some(side), Some(row)) = (side, panel_create(None)) {
+        if let Some(side) = side {
             side.set_background_color(theme::frame_color(&s.settings, init.private, init.ai));
-            let layout = row.set_to_box_layout(Some(&BoxLayoutSettings {
-                horizontal: 1,
-                cross_axis_alignment: AxisAlignment::STRETCH,
-                ..Default::default()
-            }));
-            let mut sv = View::from(&side);
-            let mut cv = View::from(&content);
-            row.add_child_view(Some(&mut sv));
-            row.add_child_view(Some(&mut cv));
-            if let Some(layout) = layout {
-                layout.set_flex_for_view(Some(&mut cv), 1);
-            }
+            row.add_child_view(Some(&mut View::from(&side)));
             side_view = Some(side);
-            body = row;
         }
     }
+    if let Some(row) = &row {
+        let mut cv = View::from(&content);
+        row.add_child_view(Some(&mut cv));
+        if let Some(layout) = layout {
+            layout.set_flex_for_view(Some(&mut cv), 1);
+        }
+    }
+    let body = row.clone().unwrap_or_else(|| content.clone());
 
     s.windows.insert(
         id,
@@ -151,6 +164,8 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             ui_ready: false,
             side_view,
             side_browser: None,
+            row,
+            agent: agent::Side::default(),
             content: content.clone(),
             tabs: Vec::new(),
             active: None,
@@ -325,12 +340,54 @@ pub fn set_html_fullscreen(s: &mut State, win: WinId, fullscreen: bool) {
     if let Some(side) = &w.side_view {
         side.set_visible(!fullscreen as i32);
     }
+    if let Some(view) = &w.agent.view {
+        view.set_visible((w.agent.open && !fullscreen) as i32);
+    }
     if let Some(window) = &w.window {
         if window.is_fullscreen() != fullscreen as i32 {
             window.set_fullscreen(fullscreen as i32);
         }
         window.layout();
     }
+}
+
+/// Show or hide the AI agent's panel to the right of the page.
+pub fn show_agent(s: &mut State, win: WinId, open: bool) {
+    let Some(w) = s.windows.get(&win) else { return };
+    let Some(row) = w.row.clone() else { return };
+    if open && w.agent.view.is_none() {
+        let mut client = s.ui_client.clone();
+        let mut delegate = UiViewDelegate::new(win, Rc::new(Cell::new(0)), Role::Agent);
+        let view = browser_view_create(
+            Some(&mut client),
+            Some(&cef_str(AGENT_URL)),
+            Some(&browser_settings(s)),
+            None,
+            None,
+            Some(&mut delegate),
+        );
+        let Some(view) = view else {
+            tracing::error!("could not create the agent's panel");
+            return;
+        };
+        view.set_background_color(theme::window_background(&s.settings));
+        row.add_child_view(Some(&mut View::from(&view)));
+        if let Some(w) = s.windows.get_mut(&win) {
+            w.agent.view = Some(view);
+        }
+    }
+    let Some(w) = s.windows.get_mut(&win) else {
+        return;
+    };
+    w.agent.open = open;
+    if let Some(view) = &w.agent.view {
+        view.set_visible((open && !w.html_fullscreen) as i32);
+    }
+    row.invalidate_layout();
+    if let Some(window) = &w.window {
+        window.layout();
+    }
+    s.mark_dirty(win);
 }
 
 pub fn toggle_fullscreen(s: &mut State, win: WinId) {
@@ -460,23 +517,44 @@ wrap_window_delegate! {
     }
 }
 
+/// Which of Ferrite's own pages a view shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// Tabs, toolbar and bars at the top.
+    Strip,
+    /// The vertical tabs.
+    Side,
+    /// The AI agent's panel.
+    Agent,
+}
+
+impl Role {
+    fn width(self) -> i32 {
+        match self {
+            Role::Strip => 0,
+            Role::Side => SIDE_WIDTH,
+            Role::Agent => AGENT_WIDTH,
+        }
+    }
+}
+
 wrap_browser_view_delegate! {
     pub struct UiViewDelegate {
         win_id: WinId,
         height: Rc<Cell<i32>>,
-        side: bool,
+        role: Role,
     }
 
     impl ViewDelegate {
         fn preferred_size(&self, _view: Option<&mut View>) -> Size {
-            if self.side {
-                return Size { width: SIDE_WIDTH, height: 100 };
+            if self.role != Role::Strip {
+                return Size { width: self.role.width(), height: 100 };
             }
             Size { width: 800, height: self.height.get() }
         }
         fn minimum_size(&self, _view: Option<&mut View>) -> Size {
-            if self.side {
-                return Size { width: SIDE_WIDTH, height: 50 };
+            if self.role != Role::Strip {
+                return Size { width: self.role.width(), height: 50 };
             }
             Size { width: 200, height: self.height.get() }
         }
@@ -485,15 +563,16 @@ wrap_browser_view_delegate! {
     impl BrowserViewDelegate {
         fn on_browser_created(&self, _view: Option<&mut BrowserView>, browser: Option<&mut Browser>) {
             let Some(browser) = browser.cloned() else { return };
-            let (win, side) = (self.win_id, self.side);
+            let (win, role) = (self.win_id, self.role);
             later(move |s| {
-                s.browsers.insert(browser.identifier(), BrowserRef::Ui(win));
+                let known = if role == Role::Agent { BrowserRef::Agent(win) } else { BrowserRef::Ui(win) };
+                s.browsers.insert(browser.identifier(), known);
                 if let Some(w) = s.windows.get_mut(&win) {
-                    if side {
-                        w.side_browser = Some(browser);
-                        return;
+                    match role {
+                        Role::Strip => w.ui_browser = Some(browser),
+                        Role::Side => w.side_browser = Some(browser),
+                        Role::Agent => w.agent.browser = Some(browser),
                     }
-                    w.ui_browser = Some(browser);
                 }
             });
         }

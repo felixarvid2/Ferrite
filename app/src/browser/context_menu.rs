@@ -2,7 +2,7 @@
 //! menu (back/forward/reload/print/view source, editing commands), so the
 //! everyday entries are added here.
 
-use super::{later, tabs, window};
+use super::{agent, later, tabs, window, with_state};
 use crate::engine::{cef_str, from_userfree};
 use cef::*;
 use std::cell::RefCell;
@@ -18,6 +18,7 @@ const COPY_IMAGE_URL: i32 = FIRST + 6;
 const SEARCH_SELECTION: i32 = FIRST + 7;
 const SAVE_LINK: i32 = FIRST + 8;
 const INSPECT: i32 = FIRST + 9;
+const ASK_AGENT: i32 = FIRST + 10;
 
 thread_local! {
     // The X11/Wayland clipboard is owned by the process that set it; keep
@@ -75,7 +76,7 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
@@ -103,6 +104,10 @@ wrap_context_menu_handler! {
             }
             if !selection.trim().is_empty() && params.is_editable() == 0 {
                 insert(SEARCH_SELECTION, &format!("Search the web for “{}”", short(&selection)));
+                let id = browser.map(|b| b.identifier()).unwrap_or(-1);
+                if with_state(|s| agent::offered_to(s, id)).unwrap_or(false) {
+                    insert(ASK_AGENT, &format!("Ask the agent about “{}”", short(&selection)));
+                }
             }
             if index > 0 && model.count() > index {
                 model.insert_separator_at(index);
@@ -161,6 +166,13 @@ wrap_context_menu_handler! {
                         let Some(win) = s.tabs.get(&opener).map(|t| t.win) else { return };
                         let url = s.resolve_input(&format!("?{}", selection.trim()));
                         tabs::new_tab(s, win, &url, tabs::NewTab { opener: Some(opener), ..Default::default() });
+                    });
+                }
+                ASK_AGENT => {
+                    later(move |s| {
+                        if let Some(win) = s.win_of_browser(browser_id) {
+                            agent::open(s, win);
+                        }
                     });
                 }
                 INSPECT => {

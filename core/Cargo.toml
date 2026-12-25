@@ -23,4 +23,9 @@ dirs.workspace = true
 adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 tempfile.workspace = true
+# The connection to the system's AI agent (goose): ws:// on this machine only.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+regex = "1"
+libc = "0.2"
 

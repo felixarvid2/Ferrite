@@ -56,6 +56,8 @@ pub enum Command {
     Print,
     DuplicateTab,
     PinTab,
+    /// Open or close the panel of the system's AI agent.
+    AskAgent,
     Quit,
 }
 
@@ -119,6 +121,7 @@ pub fn match_shortcut(key_code: i32, modifiers: u32) -> Option<Command> {
         (x, k) if x == p && k == key('D') => BookmarkPage,
         (x, k) if x == p | SHIFT && k == key('B') => ToggleBookmarksBar,
         (x, k) if x == p | SHIFT && k == key('O') => Bookmarks,
+        (x, k) if x == p | SHIFT && k == key('A') => AskAgent,
         (x, k) if x == p && k == key('J') => Downloads,
         (x, k) if x == p && k == key('H') => History,
         (x, k) if (x == p || x == p | SHIFT) && (k == VK_OEM_PLUS || k == VK_ADD) => ZoomIn,
@@ -192,6 +195,11 @@ mod tests {
             Some(Command::SelectLastTab)
         );
         assert_eq!(match_shortcut(VK_LEFT, ALT), Some(Command::Back));
+        assert_eq!(
+            match_shortcut(k('A'), PRIMARY | SHIFT),
+            Some(Command::AskAgent)
+        );
+        assert_eq!(match_shortcut(k('A'), PRIMARY), None);
     }
 
     #[test]

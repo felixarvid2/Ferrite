@@ -126,6 +126,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             if t.ai == Control::None { s.passwords.count_for(&t.url) } else { 0 }
         }),
         "pass_save": passwords::prompt_json(s, w.active),
+        "agent": super::agent::offered(w.private, w.ai).then_some(w.agent.open),
         "maximized": w.window.as_ref().is_some_and(|w| w.is_maximized() != 0),
     })
 }
@@ -169,6 +170,14 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         .get(&win)
         .and_then(|w| w.side_browser.as_ref())
         .is_some_and(|b| b.identifier() == browser_id);
+    // The agent's panel shows text written by a model that has read web pages:
+    // it gets its own commands and no others, and nobody else gets those.
+    if matches!(caller, BrowserRef::Agent(_)) != command.starts_with("agent_") {
+        bail!("'{command}' is not available here");
+    }
+    if let Some(command) = command.strip_prefix("agent_") {
+        return super::agent::handle(s, win, command, &args);
+    }
     if UI_ONLY.contains(&command) && !is_ui {
         bail!("'{command}' is only available to the browser UI");
     }
@@ -218,7 +227,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 tabs::new_tab(s, win, &url, opts);
             } else if let Some(tab) = match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) => active,
+                BrowserRef::Ui(_) | BrowserRef::Agent(_) => active,
             } {
                 tabs::load_url(s, tab, &url);
             }
@@ -249,7 +258,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "close_tab" => {
             let tab = tab_arg(&args).or(match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) => active,
+                BrowserRef::Ui(_) | BrowserRef::Agent(_) => active,
             });
             if let Some(tab) = tab {
                 let tab = tab_in_window(s, win, tab)?;

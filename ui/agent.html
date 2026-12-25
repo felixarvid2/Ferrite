@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en-GB" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Agent</title>
+<link rel="stylesheet" href="ferrite://app/common.css">
+<link rel="stylesheet" href="ferrite://app/agent.css">
+</head>
+<body>
+<header id="head">
+  <svg class="ag-i" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7.5c0 2.8-2.500 5-5.500 5-.800 0-1.600-.200-2.300-.400L2.5 13.500l1.100-2.600C2.900 10 2.500 8.800 2.500 7.500c0-2.800 2.500-5 5.500-5s5.500 2.200 5.500 5z"/><path d="M8 5v5M5.5 7.500h5"/></svg>
+  <h1>Agent</h1>
+  <button id="new" class="icon-btn" title="New conversation" aria-label="New conversation">
+    <svg class="ag-i" viewBox="0 0 16 16" aria-hidden="true"><path d="M7.5 3H4a1.500 1.500 0 0 0-1.500 1.500V12A1.500 1.500 0 0 0 4 13.500h7.500A1.500 1.500 0 0 0 13 12V8.500"/><path d="m6.500 9.500.500-2 5-5 1.500 1.500-5 5z"/></svg>
+  </button>
+  <button id="close" class="icon-btn" title="Close (Ctrl+Shift+A)" aria-label="Close">
+    <svg class="ag-i" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>
+  </button>
+</header>
+
+<main id="scroll">
+  <div id="empty" hidden>
+    <p>Ask about the page, or anything about your computer.</p>
+    <div id="ready">
+      <button class="btn" data-prompt="Summarise this page: the main points first, briefly.">Summarise this page</button>
+      <button class="btn" data-prompt="Explain the text I have selected on the page.">Explain the selected text</button>
+      <button class="btn" data-prompt="Translate the main text of this page.">Translate this page</button>
+    </div>
+  </div>
+  <div id="log" role="log" aria-live="polite" aria-label="Conversation"></div>
+  <div id="pending" role="status" hidden><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span id="pending-text"></span></div>
+</main>
+
+<div id="bottom">
+  <section id="permission" hidden role="alertdialog" aria-labelledby="perm-head" aria-describedby="perm-warn">
+    <h2 id="perm-head">The agent wants to use a tool</h2>
+    <div id="perm-title"></div>
+    <pre id="perm-args" tabindex="0" aria-label="Tool arguments"></pre>
+    <p id="perm-warn">Only allow it if you asked for this. A web page can contain text that tries to trick the agent.</p>
+    <div class="perm-buttons">
+      <button id="deny" class="btn primary">Deny</button>
+      <button id="allow" class="btn">Allow once</button>
+    </div>
+  </section>
+
+  <div id="error" role="alert" hidden></div>
+
+  <div id="composer">
+    <button id="share" type="button" role="checkbox" aria-checked="false" disabled>
+      <span class="box" aria-hidden="true"><svg class="ag-i" viewBox="0 0 16 16"><path d="m3.500 8.500 3 3 6-7"/></svg></span>
+      <span class="share-text"><span id="share-page"></span><span id="share-state"></span></span>
+    </button>
+    <div class="ask">
+      <textarea id="input" rows="1" placeholder="Ask the agent" aria-label="Message to the agent"></textarea>
+      <button id="send" class="btn primary">Send</button>
+    </div>
+  </div>
+  <footer id="foot"></footer>
+</div>
+<script src="ferrite://app/agent.js"></script>
+</body>
+</html>

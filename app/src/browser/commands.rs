@@ -270,6 +270,7 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
                 tabs::set_pinned(s, tab, !pinned);
             }
         }
+        AskAgent => super::agent::toggle(s, win),
         Quit => {
             let ids: Vec<WinId> = s.windows.keys().copied().collect();
             // Keep every normal window in the session, not just the last.

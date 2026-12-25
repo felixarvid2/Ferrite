@@ -207,3 +207,4 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 /* Sleeping tabs use the site's /favicon.ico, which is often dark-on-light
    (e.g. GitHub): give it a small light chip so it stays visible. */
 :root:not([data-theme="light"]) .tab.sleeping .tab-icon img { background: rgba(255,255,255,.88); border-radius: 4px; padding: 1px; }
+#agent.open { background: var(--hover); color: var(--accent); }

@@ -6,6 +6,7 @@
 //! avoids re-entrancy panics when a CEF call synchronously triggers another
 //! callback.
 
+pub mod agent;
 pub mod api;
 pub mod assets;
 pub mod cdp;
@@ -119,6 +120,10 @@ pub struct Win {
     /// Vertical-tabs sidebar (a second UI view) when enabled.
     pub side_view: Option<BrowserView>,
     pub side_browser: Option<Browser>,
+    /// The horizontal box around `content`, when something can stand beside it.
+    pub row: Option<Panel>,
+    /// The AI agent's panel, made the first time it is opened.
+    pub agent: agent::Side,
     pub content: Panel,
     pub tabs: Vec<TabId>,
     pub active: Option<TabId>,
@@ -144,6 +149,8 @@ impl Win {
 pub enum BrowserRef {
     Tab(TabId),
     Ui(WinId),
+    /// The AI agent's panel: may only use the `agent_*` commands.
+    Agent(WinId),
 }
 
 pub struct State {
@@ -398,7 +405,7 @@ impl State {
     pub fn win_of_browser(&self, browser_id: i32) -> Option<WinId> {
         match self.browsers.get(&browser_id)? {
             BrowserRef::Tab(t) => self.tabs.get(t).map(|t| t.win),
-            BrowserRef::Ui(w) => Some(*w),
+            BrowserRef::Ui(w) | BrowserRef::Agent(w) => Some(*w),
         }
     }
 
@@ -435,6 +442,7 @@ impl State {
     fn flush_ui(&mut self) {
         let dirty: Vec<WinId> = self.dirty.drain().collect();
         for win in dirty {
+            agent::push_context(self, win);
             let Some(w) = self.windows.get(&win) else {
                 continue;
             };

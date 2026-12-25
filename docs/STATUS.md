@@ -136,6 +136,17 @@ refused; handing a tab over from the tab menu, controlling it in the profile con
 (screenshots), Stop revoking at once (also a call in flight), navigation to `ferrite://` revoking, a
 sleeping handed-over tab waking, controlled tabs not sleeping, private-window tabs invisible.
 
+### Agent panel (LFS systems)
+
+Checked in the real browser under Xvfb with a stand-in for goose (not the real agent): open and close
+by shortcut and button, focus, question and streamed answer, redaction of a password and a personal
+number, a password field not sent, "Show what was sent", deny, "Allow once", a wrong permission id
+ignored, links and refused schemes, the API gate in both directions (also from the settings page),
+Stop, a 19 000-character unicode question, not sharing, a `never_read` file, the settings page, "New
+conversation", copy, one conversation per window, a private window without the panel, full screen
+hiding it, vertical tabs, light, dark and green themes, goose down, a wrong secret, and no
+`agent.toml`. About 480 question and stop rounds ended without the panel getting stuck.
+
 ### Ad blocking (scriptlets and YouTube rules)
 
 - Local mock YouTube watch page (rules rewritten from youtube.com to
@@ -185,7 +196,7 @@ sleeping handed-over tab waking, controlled tabs not sleeping, private-window ta
 - Maximized and fullscreen windows drop the resize frame (content reaches the
   screen edge; checked by screenshot), and it returns when restored. F11 and
   HTML5 video fullscreen were checked; in HTML5 fullscreen the video fills the
-  screen and the UI strip is hidden.
+  screen and the UI strip is hidden. Esc leaves a page's full screen (checked with a key press).
 - "Use system title bar": a new window gets the window manager's title bar and
   no Ferrite window buttons (checked under openbox).
 - Not checked: GNOME/KDE window managers, Wayland.
@@ -440,7 +451,16 @@ phone.
   (before and after this feature), so the refusal on AI tabs is verified through its log line only. Real
   sites with iframes, shadow DOM, consent walls and heavy single-page apps; Wayland.
 
+- Agent panel: a real goose with a real model (only a stand-in was used), Wayland, screen readers.
+
 ## Known limitations
+
+### Agent panel
+
+- Page reading covers the main frame only, and no images. Long pages are cut.
+- The interface is in English only.
+- Only http(s) and file pages can be shared.
+- A DNS lookup of a host name in `[goose] host` has no time limit.
 
 ### Media and DRM
 

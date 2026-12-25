@@ -83,6 +83,7 @@ autofill UI, no Chrome print preview (the system print dialog is used).
 | `browser/inject.rs` | Ad-blocking scriptlet and CSS injection per main-frame navigation (DevTools `Page.addScriptToEvaluateOnNewDocument`) |
 | `browser/scheme.rs` | `ferrite://` scheme and navigation guard |
 | `browser/api.rs` | JSON API used by the UI |
+| `browser/agent.rs` | Agent panel: one side per window, `agent_*` commands, page reading (core side in `core/src/agent/`) |
 | `browser/commands.rs` | Executes browser commands from shortcuts, menus and the UI |
 | `browser/menu.rs` | Native CEF Views menus: main menu and tab context menu |
 | `browser/context_menu.rs` | Web page context menu |
@@ -123,6 +124,32 @@ MCP client --stdio--> ferrite-mcp --Unix socket (profile/mcp.sock, 0600)--> brow
   gives real events; `screenshot` first activates the tab (a hidden view does not render).
 - `cdp.rs` is shared with content blocking and the Proton Pass 2FA fill: ids never collide and every
   answer goes to the closure that asked.
+
+## Agent panel
+
+Only on an LFS system: the panel is shown when `/etc/ai/agent.toml` exists and the build is not the
+MCP edition (`core/src/agent/setup.rs`). Its source is `app/src/browser/agent.rs`, its page is
+`ui/agent.html`, `agent.js` and `agent.css`.
+
+- **Views**: the panel is a BrowserView right of the page, in the window's `agent::Side`. Each
+  window has one side, with its own conversation and its own connection. Private and AI windows
+  have none.
+- **JSON API**: the panel calls `agent_*` commands (`agent_ask`, `agent_answer`, `agent_stop`, ...).
+  `api.rs` routes them to `agent::handle`. A `BrowserRef::Agent` caller may call only `agent_*`
+  commands, and no other caller may call them.
+- **Connection**: `core/src/agent/link.rs` runs the WebSocket to `goose serve` on its own thread,
+  sleeping in `poll(2)` until goose sends something or a command arrives. Events go back to the UI
+  thread. `acp.rs` speaks JSON-RPC (`initialize`, `session/new`, `session/prompt`). Each tool
+  approval shown has an id of its own, and the panel's answer names it, so a click cannot allow a
+  request that has just replaced the one on screen.
+- **Reading the page**: when the user asks, the UI thread creates the isolated world `ferrite-agent`
+  in the main frame (`Page.createIsolatedWorld`) and evaluates a script there (`Runtime.evaluate`).
+  It takes the URL, title, selection and visible text, and no input values. The URL is checked again
+  after reading (`may_share`), because the tab may have moved on. Only http(s) and file pages are
+  shared.
+- **Redaction and prompt**: `core/src/agent/redact.rs` removes secrets and the `[privacy]` patterns,
+  and `question.rs` wraps the page text in `untrusted_web_content` markers with a random id. If the
+  privacy rules cannot be read, nothing is sent.
 
 ## Internal pages and IPC
 

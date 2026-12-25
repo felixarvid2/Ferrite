@@ -32,10 +32,18 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (13, "Print…\tCtrl+P", Some(Command::Print)),
     (14, "View page source\tCtrl+U", Some(Command::ViewSource)),
     (15, "Developer tools\tF12", Some(Command::DevTools)),
+    (
+        AGENT_ITEM,
+        "Ask the agent\tCtrl+Shift+A",
+        Some(Command::AskAgent),
+    ),
     (0, "", None),
     (16, "Settings", Some(Command::Settings)),
     (17, "Quit\tCtrl+Shift+Q", Some(Command::Quit)),
 ];
+
+/// Menu id of the AI agent's panel (only where there is an agent).
+const AGENT_ITEM: i32 = 19;
 
 /// Menu id of the "Update available" item (opens the release page).
 const UPDATE_ITEM: i32 = 18;
@@ -60,7 +68,7 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
     for (id, label, _) in ITEMS {
         if *id == 0 {
             model.add_separator();
-        } else {
+        } else if *id != AGENT_ITEM || super::agent::offered(w.private, w.ai) {
             model.add_item(*id, Some(&cef_str(label)));
         }
     }
