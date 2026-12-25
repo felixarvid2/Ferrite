@@ -32,6 +32,11 @@ body { font: 400 13px/1.35 var(--ui-font); }
 /* ---- tab strip: floating tabs ------------------------------------- */
 #tabstrip { height: 44px; align-items: center; padding: 0 6px 0 4px; }
 #wordmark { display: none; }
+#workspace { align-self: center; margin: 0 6px 0 2px; }
+.group-head { margin: 0 3px; }
+:root[data-side] #workspace { align-self: stretch; margin: 0 0 4px; }
+:root[data-side] .group-head { margin: 4px 0 0; }
+:root[data-side] .tab-group { left: 3px; }
 #tabs { height: var(--tab-h); gap: 0; align-items: center; }
 .tab { height: var(--tab-h); margin: 0 1px; padding: 0 6px 0 10px; width: 225px; min-width: 76px; flex: 0 1 225px;
   border-radius: var(--radius-tab); color: var(--ink); }

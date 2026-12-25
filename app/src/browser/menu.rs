@@ -49,6 +49,27 @@ const EXTENSIONS_ITEM: i32 = 20;
 /// Menu id of the AI agent's panel (only where there is an agent).
 const AGENT_ITEM: i32 = 19;
 
+const WORKSPACES_ITEM: i32 = 21;
+const NEW_GROUP: i32 = 120;
+const LEAVE_GROUP: i32 = 121;
+const ADD_GROUP_MENU: i32 = 122;
+const MOVE_MENU: i32 = 123;
+const GROUP_TOGGLE: i32 = 401;
+const GROUP_RENAME: i32 = 402;
+const GROUP_UNGROUP: i32 = 403;
+const GROUP_CLOSE: i32 = 404;
+const GROUP_COLOR_MENU: i32 = 405;
+const GROUP_COLOR: i32 = 410;
+const WORKSPACE_NEW: i32 = 50_000;
+const WORKSPACE_EDIT: i32 = 50_001;
+const WORKSPACE_DELETE: i32 = 50_002;
+/// Plus the workspace's id (these are above every other id of the menus).
+const WORKSPACE_SWITCH: i32 = 100_000;
+/// Plus a group id, or a workspace id, in a tab's menu. Group ids come from
+/// the counter of all ids, which stays far below the gap between these.
+const ADD_TO_GROUP: i32 = 1_000_000;
+const MOVE_TO: i32 = 1_000_000_000;
+
 /// Menu id of the "Update available" item (opens the release page).
 const UPDATE_ITEM: i32 = 18;
 
@@ -74,10 +95,16 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
             model.add_separator();
         } else if match *id {
             AGENT_ITEM => super::agent::offered(w.private, w.ai.is_some()),
-            EXTENSIONS_ITEM => super::extensions::offered(w.private, w.ai.is_some()),
+            EXTENSIONS_ITEM => super::extensions::shown(s, win),
             _ => true,
         } {
             model.add_item(*id, Some(&cef_str(label)));
+        }
+        // Below the bookmarks entries.
+        if *id == 6 && super::workspaces::offered(w.private, w.ai.is_some()) {
+            if let Some(sub) = model.add_sub_menu(WORKSPACES_ITEM, Some(&cef_str("Workspaces"))) {
+                workspace_items(s, w, &sub);
+            }
         }
     }
     if s.settings.show_bookmarks_bar {
@@ -98,6 +125,11 @@ wrap_menu_model_delegate! {
 
     impl MenuModelDelegate {
         fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
+            if command_id >= WORKSPACE_NEW {
+                let win = self.win;
+                later(move |s| workspace_command(s, win, command_id));
+                return;
+            }
             if command_id == UPDATE_ITEM {
                 if let Some(url) = self.update_url.clone() {
                     let win = self.win;
@@ -221,6 +253,7 @@ pub fn show_tab_menu(
         }
     }
     model.set_enabled(107, (!w.closed_tabs.is_empty()) as i32);
+    organise_items(s, w, tab, &model);
     // "Let AI control this tab" only while AI control is on and the tab can
     // be handed over; a controlled tab offers to take it back.
     // The agent of the panel has an item of its own.
@@ -251,8 +284,215 @@ pub fn show_tab_menu(
     window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPLEFT);
 }
 
+/// "Add to group" and "Move to workspace" in a tab's menu.
+fn organise_items(s: &super::State, w: &super::Win, tab: super::TabId, model: &MenuModel) {
+    if !super::workspaces::offered(w.private, w.ai.is_some()) {
+        return;
+    }
+    let Some(t) = s.tabs.get(&tab) else { return };
+    model.add_separator();
+    if !t.pinned {
+        model.add_item(NEW_GROUP, Some(&cef_str("Add to new group")));
+        let others: Vec<_> = w.groups.iter().filter(|g| Some(g.id) != t.group).collect();
+        if !others.is_empty() {
+            if let Some(sub) = model.add_sub_menu(ADD_GROUP_MENU, Some(&cef_str("Add to group"))) {
+                for g in others {
+                    let name = if g.name.is_empty() {
+                        format!("Unnamed group ({})", g.color)
+                    } else {
+                        g.name.replace('&', "&&")
+                    };
+                    let id = i32::try_from(g.id).unwrap_or(0);
+                    sub.add_item(ADD_TO_GROUP + id, Some(&cef_str(&name)));
+                }
+            }
+        }
+        if t.group.is_some() {
+            model.add_item(LEAVE_GROUP, Some(&cef_str("Remove from group")));
+        }
+    }
+    if s.workspaces.list.len() > 1 {
+        if let Some(sub) = model.add_sub_menu(MOVE_MENU, Some(&cef_str("Move to workspace"))) {
+            for ws in s.workspaces.list.iter().filter(|x| x.id != t.workspace) {
+                let mut name = ws.name.replace('&', "&&");
+                if super::workspaces::reloads(s, tab, ws.id) {
+                    name.push_str(" (reloads the page)");
+                }
+                let id = i32::try_from(ws.id).unwrap_or(0);
+                sub.add_item(MOVE_TO + id, Some(&cef_str(&name)));
+            }
+        }
+    }
+}
+
+/// The workspaces (the current one checked), and what can be done with them.
+fn workspace_items(s: &super::State, w: &super::Win, model: &MenuModel) {
+    for ws in &s.workspaces.list {
+        let id = WORKSPACE_SWITCH + i32::try_from(ws.id).unwrap_or(0);
+        model.add_check_item(id, Some(&cef_str(&ws.name.replace('&', "&&"))));
+        model.set_checked(id, (ws.id == w.workspace) as i32);
+    }
+    model.add_separator();
+    model.add_item(WORKSPACE_NEW, Some(&cef_str("New workspace…")));
+    model.add_item(WORKSPACE_EDIT, Some(&cef_str("Edit workspace…")));
+    model.add_item(WORKSPACE_DELETE, Some(&cef_str("Delete workspace…")));
+    if w.workspace == ferrite_core::workspaces::DEFAULT_ID {
+        model.set_enabled(WORKSPACE_DELETE, 0);
+    }
+}
+
+fn workspace_command(s: &mut super::State, win: WinId, id: i32) {
+    let Some(current) = s.windows.get(&win).map(|w| w.workspace) else {
+        return;
+    };
+    match id {
+        WORKSPACE_NEW => edit_form(s, win, "editWorkspace", serde_json::Value::Null),
+        WORKSPACE_EDIT => edit_form(s, win, "editWorkspace", current.into()),
+        WORKSPACE_DELETE => super::confirm::delete_workspace(s, win, current),
+        _ => {
+            let ws = u32::try_from(id - WORKSPACE_SWITCH).unwrap_or(0);
+            super::workspaces::switch(s, win, ws);
+        }
+    }
+}
+
+/// Open the form for a workspace or group in the toolbar area.
+fn edit_form(s: &mut super::State, win: WinId, method: &str, id: serde_json::Value) {
+    let Some(w) = s.windows.get(&win) else { return };
+    w.ui_view.request_focus();
+    if let Some(host) = w.ui_browser.as_ref().and_then(|b| b.host()) {
+        host.set_focus(1);
+    }
+    s.ui_call(win, method, &id);
+}
+
+/// The menu of the workspace button.
+pub fn show_workspaces(s: &super::State, win: WinId, x: i32, y: i32, from_side: bool) {
+    let Some(w) = s.windows.get(&win) else { return };
+    let (Some(window), true) = (
+        w.window.clone(),
+        super::workspaces::offered(w.private, w.ai.is_some()),
+    ) else {
+        return;
+    };
+    let mut delegate = WorkspaceMenuDelegate::new(win);
+    let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
+        return;
+    };
+    workspace_items(s, w, &model);
+    let mut point = Point { x, y };
+    match (from_side, &w.side_view) {
+        (true, Some(side)) => side.convert_point_to_screen(Some(&mut point)),
+        _ => w.ui_view.convert_point_to_screen(Some(&mut point)),
+    };
+    window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPLEFT);
+}
+
+wrap_menu_model_delegate! {
+    struct WorkspaceMenuDelegate {
+        win: WinId,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
+            let win = self.win;
+            later(move |s| workspace_command(s, win, command_id));
+        }
+    }
+}
+
+/// The menu of a tab group's header.
+pub fn show_group_menu(s: &super::State, win: WinId, group: u32, x: i32, y: i32, from_side: bool) {
+    let Some(w) = s.windows.get(&win) else { return };
+    let (Some(window), Some(g)) = (w.window.clone(), w.groups.iter().find(|g| g.id == group))
+    else {
+        return;
+    };
+    let mut delegate = GroupMenuDelegate::new(win, group);
+    let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
+        return;
+    };
+    let label = if g.collapsed { "Expand" } else { "Collapse" };
+    model.add_item(GROUP_TOGGLE, Some(&cef_str(label)));
+    model.add_item(GROUP_RENAME, Some(&cef_str("Rename…")));
+    if let Some(sub) = model.add_sub_menu(GROUP_COLOR_MENU, Some(&cef_str("Colour"))) {
+        for (id, color) in (GROUP_COLOR..).zip(ferrite_core::workspaces::COLORS) {
+            let mut name = color.to_string();
+            if let Some(first) = name.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            sub.add_check_item(id, Some(&cef_str(&name)));
+            sub.set_checked(id, (g.color == color) as i32);
+        }
+    }
+    model.add_separator();
+    model.add_item(GROUP_UNGROUP, Some(&cef_str("Ungroup")));
+    model.add_item(GROUP_CLOSE, Some(&cef_str("Close group")));
+    let mut point = Point { x, y };
+    match (from_side, &w.side_view) {
+        (true, Some(side)) => side.convert_point_to_screen(Some(&mut point)),
+        _ => w.ui_view.convert_point_to_screen(Some(&mut point)),
+    };
+    window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPLEFT);
+}
+
+fn group_command(s: &mut super::State, win: WinId, group: u32, id: i32) {
+    use super::groups;
+    let Some((name, color)) = s
+        .windows
+        .get(&win)
+        .and_then(|w| w.groups.iter().find(|g| g.id == group))
+        .map(|g| (g.name.clone(), g.color.clone()))
+    else {
+        return;
+    };
+    match id {
+        GROUP_TOGGLE => groups::toggle(s, win, group),
+        GROUP_RENAME => edit_form(s, win, "editGroup", group.into()),
+        GROUP_UNGROUP => groups::ungroup(s, win, group),
+        GROUP_CLOSE => groups::close(s, win, group),
+        _ => {
+            let picked = usize::try_from(id - GROUP_COLOR)
+                .ok()
+                .and_then(|i| ferrite_core::workspaces::COLORS.get(i));
+            let color = picked.map_or(color, |c| c.to_string());
+            let _ = groups::update(s, win, group, &name, &color);
+        }
+    }
+}
+
+wrap_menu_model_delegate! {
+    struct GroupMenuDelegate {
+        win: WinId,
+        group: u32,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
+            let (win, group) = (self.win, self.group);
+            later(move |s| group_command(s, win, group, command_id));
+        }
+    }
+}
+
 fn tab_menu_command(s: &mut super::State, win: WinId, tab: super::TabId, id: i32) {
-    use super::tabs;
+    use super::{confirm, groups, tabs};
+    match id {
+        NEW_GROUP => {
+            if let Some(group) = groups::create(s, tab) {
+                edit_form(s, win, "editGroup", group.into());
+            }
+            return;
+        }
+        LEAVE_GROUP => return groups::set(s, tab, None),
+        _ if id >= MOVE_TO => {
+            return confirm::move_tab(s, tab, u32::try_from(id - MOVE_TO).unwrap_or(0));
+        }
+        _ if id >= ADD_TO_GROUP => {
+            return groups::set(s, tab, u32::try_from(id - ADD_TO_GROUP).ok());
+        }
+        _ => {}
+    }
     match id {
         101 => {
             if let Some(b) = s.tabs.get(&tab).and_then(|t| t.browser.clone()) {

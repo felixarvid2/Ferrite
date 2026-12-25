@@ -567,6 +567,12 @@ pub fn attach(browser: &mut Browser) {
 /// `Runtime.bindingCalled`: only our binding, only the payload string. The
 /// binding exists only in the isolated world, so the page cannot call it.
 pub(super) fn on_event(browser: Option<&mut Browser>, method: &str, params: &[u8]) {
+    if method == "Target.attachedToTarget" {
+        if let Some(browser) = browser {
+            super::forms::attached(browser.identifier(), params);
+        }
+        return;
+    }
     if method != "Runtime.bindingCalled" || params.len() > 16 * 1024 {
         return;
     }

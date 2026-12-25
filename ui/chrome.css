@@ -178,9 +178,54 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 @media (prefers-reduced-motion: reduce) { *, *::after, *::before { animation-duration: 0s !important; transition-duration: 0s !important; } }
 [hidden] { display: none !important; }
 
+/* ---- workspaces and tab groups ------------------------------------ */
+[data-c="grey"] { --c: #9aa4b2; } [data-c="blue"] { --c: #6cb2f0; } [data-c="green"] { --c: #7fc97f; } [data-c="amber"] { --c: #f0b44c; }
+[data-c="red"] { --c: #ef7c7c; } [data-c="pink"] { --c: #ee8fc4; } [data-c="purple"] { --c: #b79bff; } [data-c="teal"] { --c: #4fd1c5; }
+:root[data-theme="light"] [data-c="grey"] { --c: #5c6778; } :root[data-theme="light"] [data-c="blue"] { --c: #1f6fb8; }
+:root[data-theme="light"] [data-c="green"] { --c: #3b7a2a; } :root[data-theme="light"] [data-c="amber"] { --c: #a45a0a; }
+:root[data-theme="light"] [data-c="red"] { --c: #c0392b; } :root[data-theme="light"] [data-c="pink"] { --c: #ad2f78; }
+:root[data-theme="light"] [data-c="purple"] { --c: #6b46c1; } :root[data-theme="light"] [data-c="teal"] { --c: #0f766e; }
+:root[data-ws="grey"] { --ws: #9aa4b2; } :root[data-ws="blue"] { --ws: #6cb2f0; } :root[data-ws="green"] { --ws: #7fc97f; } :root[data-ws="amber"] { --ws: #f0b44c; }
+:root[data-ws="red"] { --ws: #ef7c7c; } :root[data-ws="pink"] { --ws: #ee8fc4; } :root[data-ws="purple"] { --ws: #b79bff; } :root[data-ws="teal"] { --ws: #4fd1c5; }
+/* a thin line in the workspace's colour along the top of the tab strip */
+:root[data-ws] #tabstrip { position: relative; }
+:root[data-ws] #tabstrip::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--ws); pointer-events: none; }
+#workspace { display: flex; align-items: center; gap: 7px; flex: none; align-self: flex-end; height: 26px; margin: 0 10px 4px -6px; padding: 0 10px 0 5px;
+  max-width: 160px; border: 0; border-radius: var(--r); background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--ink); font: 500 12.5px "IBM Plex Sans", system-ui, sans-serif; }
+#workspace:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
+#workspace .dot { width: 17px; height: 17px; border-radius: 5px; display: flex; align-items: center; justify-content: center; flex: none;
+  background: var(--c); color: var(--frame); font-size: 10.5px; font-weight: 700; text-transform: uppercase; }
+#workspace .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:root[data-frameless] #tabstrip #workspace { app-region: no-drag; -webkit-app-region: no-drag; }
+.group-head { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; align-self: center; height: 20px; min-width: 14px; max-width: 120px; margin: 0 2px;
+  padding: 0 7px; border: 0; border-radius: 6px; background: var(--c); color: var(--frame); font: 600 11.5px "IBM Plex Sans", system-ui, sans-serif; position: relative; }
+.group-head.unnamed:not(.collapsed) { width: 14px; padding: 0; }
+.group-head .group-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.group-head .group-count:not(:empty) { flex: none; min-width: 15px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--frame) 25%, transparent); font-size: 10.5px; }
+.group-head.drag-over-left { box-shadow: -3px 0 0 var(--accent); }
+.group-head.drag-over-right { box-shadow: 3px 0 0 var(--accent); }
+.tab-group { position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; border-radius: 1px; background: var(--c); pointer-events: none; }
+.tab:not(.grouped) .tab-group { display: none; }
+.tab.grouped.active::before { background: var(--c); }
+#confirm, #editbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bar); border-top: 1px solid var(--line); margin: 0; }
+#confirm { border-top: 2px solid var(--warn); }
+#confirm .grow, #editbar .grow { flex: 1; min-width: 0; }
+#confirm b { margin-right: 8px; }
+#confirm-message { color: var(--ink-2); }
+#confirm ul { margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+#confirm li { max-width: 260px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 1px 8px; border-radius: 5px; background: var(--hover); font-size: 12px; }
+#edit-name { width: 220px; height: 28px; padding: 0 10px; border-radius: var(--r); border: 0; background: var(--field); box-shadow: inset 0 0 0 1px var(--field-line); color: var(--ink); outline: none; user-select: text; }
+#edit-name:focus { box-shadow: inset 0 0 0 1px var(--accent); }
+#edit-colors { display: flex; gap: 5px; margin: 0 4px; }
+.swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--c); }
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--c); }
+#edit-own { display: flex; align-items: center; color: var(--ink); white-space: nowrap; }
+#edit-own-box:disabled { opacity: .5; }
+#edit-error { color: var(--danger); font-size: 12px; }
+
 /* ---- vertical tabs ------------------------------------------------ */
 /* Top strip when tabs live in the sidebar: just drag space + buttons. */
-:root[data-vtabs] #tabs, :root[data-vtabs] #newtab, :root[data-vtabs] #wordmark { display: none; }
+:root[data-vtabs] #tabs, :root[data-vtabs] #newtab, :root[data-vtabs] #wordmark, :root[data-vtabs] #workspace { display: none; }
 :root[data-vtabs] #tabstrip { height: 36px; }
 /* The sidebar page itself (chrome.html#side). */
 :root[data-side], :root[data-side] body { height: 100%; }
@@ -188,7 +233,13 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 :root[data-side] body::after,
 :root[data-side] #toolbar, :root[data-side] #bookmarks, :root[data-side] #findbar, :root[data-side] #prompts,
 :root[data-side] #crashbar, :root[data-side] #aibar, :root[data-side] #ai-badge, :root[data-side] #suggest, :root[data-side] #toast, :root[data-side] #winctl,
-:root[data-side] #drag-space, :root[data-side] #private-badge { display: none !important; }
+:root[data-side] #drag-space, :root[data-side] #private-badge, :root[data-side] #confirm, :root[data-side] #editbar { display: none !important; }
+:root[data-side] #workspace { align-self: stretch; height: 30px; max-width: none; margin: 0 0 4px 12px; }
+:root[data-side] .group-head { align-self: stretch; height: 24px; max-width: none; margin: 4px 0 0 12px; }
+:root[data-side] .group-head.unnamed:not(.collapsed) { width: auto; height: 8px; padding: 0; }
+:root[data-side] .group-head.drag-over-left { box-shadow: 0 -3px 0 var(--accent); }
+:root[data-side] .group-head.drag-over-right { box-shadow: 0 3px 0 var(--accent); }
+:root[data-side] .tab-group { left: 7px; right: auto; top: 5px; bottom: 5px; width: 2px; height: auto; }
 /* side panel on `chrome`; wordmark on top; active tab = `editor` fill with the accent bar on its left edge */
 :root[data-side] #tabstrip { flex-direction: column; align-items: stretch; height: 100vh; padding: 8px 8px 8px 0; gap: 4px;
   box-shadow: inset -1px 0 0 var(--line); }

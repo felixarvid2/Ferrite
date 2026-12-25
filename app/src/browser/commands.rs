@@ -125,7 +125,15 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
             tabs::new_tab(s, win, NEW_TAB_URL, tabs::NewTab::foreground());
         }
         NewWindow => {
-            window::open_window(s, window::WindowInit::normal(vec![]));
+            // In the same workspace as the window it is opened from.
+            let workspace = window::workspace_of(s, active);
+            window::open_window(
+                s,
+                window::WindowInit {
+                    workspace,
+                    ..window::WindowInit::normal(vec![])
+                },
+            );
         }
         NewPrivateWindow => {
             window::open_window(s, window::WindowInit::private(vec![]));
@@ -270,16 +278,9 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
                 tabs::set_pinned(s, tab, !pinned);
             }
         }
+        SelectWorkspace(i) => super::workspaces::switch_to_index(s, win, i),
         AskAgent => super::agent::toggle(s, win),
         Extensions => super::extensions::open_manager(s),
-        Quit => {
-            let ids: Vec<WinId> = s.windows.keys().copied().collect();
-            // Keep every normal window in the session, not just the last.
-            super::session::save(s, true);
-            s.session_frozen = true;
-            for id in ids {
-                window::close_window(s, id);
-            }
-        }
+        Quit => super::confirm::quit(s, win),
     }
 }

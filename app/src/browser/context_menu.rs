@@ -149,7 +149,9 @@ wrap_context_menu_handler! {
                     later(move |s| {
                         let private = private_req
                             || s.win_of_browser(browser_id).is_some_and(|w| s.is_private(w));
-                        window::open_window(s, window::WindowInit { private, ..window::WindowInit::normal(vec![link]) });
+                        // The same logins as the page the link is on.
+                        let workspace = window::workspace_of(s, s.tab_of_browser(browser_id));
+                        window::open_window(s, window::WindowInit { private, workspace, ..window::WindowInit::normal(vec![link]) });
                     });
                 }
                 COPY_LINK => copy_text(&link),

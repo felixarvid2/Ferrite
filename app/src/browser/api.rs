@@ -2,14 +2,15 @@
 //! Only reachable from ferrite:// documents (see `scheme`).
 
 use super::{
-    commands, downloads, import, menu, passwords, permissions, tabs, window, BrowserRef, State,
-    WinId, NEW_TAB_URL,
+    commands, confirm, downloads, groups, import, menu, passwords, permissions, tabs, window,
+    workspaces, BrowserRef, State, WinId, NEW_TAB_URL,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use cef::*;
 use ferrite_core::color_theme::ColorTheme;
 use ferrite_core::commands::Command;
 use ferrite_core::omnibox::{display_url, security_level};
+use ferrite_core::tab_groups::Join;
 use ferrite_mcp::policy::Control;
 use serde_json::{json, Value};
 
@@ -31,6 +32,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     let Some(w) = s.windows.get(&win) else {
         return Value::Null;
     };
+    let grouping = workspaces::offered(w.private, w.ai.is_some());
     let tabs: Vec<Value> = w
         .tabs
         .iter()
@@ -43,6 +45,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
                 "favicon": t.favicon,
                 "loading": t.loading,
                 "pinned": t.pinned,
+                "group": t.group,
                 "crashed": t.crashed,
                 "closing": t.closing,
                 "sleeping": t.browser.is_none() && t.view.is_none(),
@@ -113,6 +116,13 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         "theme": s.settings.theme,
         "color_theme": s.settings.color_theme,
         "tabs": tabs,
+        "groups": w.groups,
+        "workspaces": grouping.then(|| json!({
+            "list": s.workspaces.list,
+            "current": w.workspace,
+            "colors": ferrite_core::workspaces::COLORS,
+        })),
+        "confirm": w.confirm.as_ref().map(|c| c.json()),
         "active": w.active,
         "nav": nav,
         "bookmarks_bar": bookmarks_bar,
@@ -127,7 +137,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         }),
         "pass_save": passwords::prompt_json(s, w.active),
         "agent": super::agent::offered(w.private, w.ai.is_some()).then_some(w.agent.open),
-        "extensions": super::extensions::offered(w.private, w.ai.is_some()).then_some(s.extensions.list.len()),
+        "extensions": super::extensions::shown(s, win).then_some(s.extensions.list.len()),
         "maximized": w.window.as_ref().is_some_and(|w| w.is_maximized() != 0),
     })
 }
@@ -147,6 +157,17 @@ const UI_ONLY: &[&str] = &[
     "blocking_menu",
     "pass_save_answer",
     "ai_stop",
+    "workspace_menu",
+    "workspace_switch",
+    "workspace_save",
+    "workspace_delete",
+    "move_to_workspace",
+    "group_menu",
+    "group_tab",
+    "group_toggle",
+    "group_save",
+    "group_move",
+    "confirm",
 ];
 
 /// Reject tab ids that belong to another window (or to no tab at all).
@@ -273,7 +294,85 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         }
         "move_tab" => {
             let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
-            tabs::move_tab(s, tab, arg_i64(&args, "index")?.max(0) as usize);
+            // `group` (an id or null) says where a dragged tab was dropped.
+            let join = match args.get("group") {
+                Some(group) => Join::Set(group.as_u64().map(|g| g as u32)),
+                None => Join::Infer,
+            };
+            tabs::move_tab(s, tab, arg_i64(&args, "index")?.max(0) as usize, join);
+            Value::Null
+        }
+        // ---- workspaces and tab groups ------------------------------
+        "workspace_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_workspaces(s, win, x, y, is_side);
+            Value::Null
+        }
+        "workspace_switch" => {
+            workspaces::switch(s, win, arg_i64(&args, "id")? as u32);
+            Value::Null
+        }
+        "workspace_save" => {
+            let id = args.get("id").and_then(Value::as_u64).map(|i| i as u32);
+            json!(workspaces::save_from_ui(
+                s,
+                win,
+                id,
+                arg_str(&args, "name")?,
+                arg_str(&args, "color")?,
+                arg_bool(&args, "own_logins"),
+            )?)
+        }
+        "workspace_delete" => {
+            confirm::delete_workspace(s, win, arg_i64(&args, "id")? as u32);
+            Value::Null
+        }
+        "move_to_workspace" => {
+            let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
+            confirm::move_tab(s, tab, arg_i64(&args, "workspace")? as u32);
+            Value::Null
+        }
+        "group_menu" => {
+            let group = arg_i64(&args, "group")? as u32;
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_group_menu(s, win, group, x, y, is_side);
+            Value::Null
+        }
+        "group_tab" => {
+            let tab = tab_in_window(s, win, arg_i64(&args, "tab")? as u32)?;
+            if arg_bool(&args, "new") {
+                json!(groups::create(s, tab))
+            } else {
+                let group = args.get("group").and_then(Value::as_u64);
+                if workspaces::here(s, win) {
+                    groups::set(s, tab, group.map(|g| g as u32));
+                }
+                Value::Null
+            }
+        }
+        "group_toggle" => {
+            groups::toggle(s, win, arg_i64(&args, "group")? as u32);
+            Value::Null
+        }
+        "group_save" => {
+            let group = arg_i64(&args, "group")? as u32;
+            groups::update(
+                s,
+                win,
+                group,
+                arg_str(&args, "name")?,
+                arg_str(&args, "color")?,
+            )?;
+            Value::Null
+        }
+        "group_move" => {
+            let group = arg_i64(&args, "group")? as u32;
+            groups::move_group(s, win, group, arg_i64(&args, "index")?.max(0) as usize);
+            Value::Null
+        }
+        "confirm" => {
+            let id = args.get("id").and_then(Value::as_u64).context("no id")?;
+            confirm::answer(s, win, id, arg_bool(&args, "accept"));
             Value::Null
         }
         "pin_tab" => {
@@ -538,6 +637,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                     .private_context
                     .iter()
                     .chain(s.ai_contexts.values())
+                    .chain(s.ws_contexts.values())
                     .cloned()
                     .collect();
                 for ctx in contexts {
@@ -627,19 +727,29 @@ fn clear_browsing_data(s: &mut State, win: WinId, args: &Value) -> Result<Value>
         request_context_get_global_context()
     };
     let ctx = ctx.context("no request context")?;
+    // Workspaces with their own logins hold cookies of their own.
+    let others = if s.is_private(win) {
+        Vec::new()
+    } else {
+        workspaces::all_contexts(s)
+    };
     let mut done = Vec::new();
     if arg_bool(args, "history") {
         s.db_for(win).clear_history()?;
         done.push("history");
     }
     if arg_bool(args, "cookies") {
-        if let Some(cm) = ctx.cookie_manager(None) {
-            cm.delete_cookies(None, None, None);
+        for ctx in std::iter::once(&ctx).chain(&others) {
+            if let Some(cm) = ctx.cookie_manager(None) {
+                cm.delete_cookies(None, None, None);
+            }
         }
         done.push("cookies");
     }
     if arg_bool(args, "cache") {
-        ctx.clear_http_cache(None);
+        for ctx in std::iter::once(&ctx).chain(&others) {
+            ctx.clear_http_cache(None);
+        }
         done.push("cache");
     }
     if arg_bool(args, "site_data") && s.is_private(win) {

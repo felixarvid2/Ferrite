@@ -106,12 +106,35 @@ pub fn request(
     timeout_ms: i64,
     reply: Reply,
 ) -> Option<i32> {
+    request_to(browser, None, method, params, timeout_ms, reply)
+}
+
+/// [`request`], or to another target that this browser is attached to.
+pub fn request_to(
+    browser: &mut Browser,
+    session: Option<&str>,
+    method: &str,
+    params: Value,
+    timeout_ms: i64,
+    reply: Reply,
+) -> Option<i32> {
     ensure(browser);
     let id = next_id();
     let browser_id = browser.identifier();
     // Registered before sending: the answer may come back synchronously.
     PENDING.with(|p| p.borrow_mut().insert(id, Pending { browser_id, reply }));
-    if !send_with_id(browser, id, method, params) {
+    let sent = match session {
+        None => send_with_id(browser, id, method, params),
+        Some(session) => {
+            let msg = serde_json::json!({
+                "id": id, "sessionId": session, "method": method, "params": params
+            });
+            browser.host().is_some_and(|host| {
+                host.send_dev_tools_message(Some(msg.to_string().as_bytes())) != 0
+            })
+        }
+    };
+    if !sent {
         PENDING.with(|p| p.borrow_mut().remove(&id));
         return None;
     }

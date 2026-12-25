@@ -10,11 +10,14 @@
 //! With vertical tabs or the AI agent the content sits in a horizontal box:
 //! `[tab sidebar | content | agent panel]`.
 
-use super::{agent, later, next_id, tabs, theme, with_state, BrowserRef, State, Win, WinId};
+use super::{agent, later, next_id, tabs, theme, with_state, BrowserRef, State, TabId, Win, WinId};
 use crate::engine::{self, cef_str};
 use cef::*;
 use ferrite_core::closed_tabs::ClosedTabs;
+use ferrite_core::tab_groups::Group;
+use ferrite_core::workspaces::DEFAULT_ID;
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// Width (px) of the resize frame around frameless windows.
@@ -36,6 +39,15 @@ pub struct TabInit {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    pub group: Option<u32>,
+}
+
+/// What a restored window has in a workspace it does not show.
+pub struct ParkedInit {
+    pub workspace: u32,
+    pub tabs: Vec<TabInit>,
+    pub active: usize,
+    pub groups: Vec<Group>,
 }
 
 pub struct WindowInit {
@@ -46,6 +58,16 @@ pub struct WindowInit {
     pub active: usize,
     pub bounds: Option<Rect>,
     pub maximized: bool,
+    /// The workspace of `tabs`, its groups, and the other workspaces.
+    pub workspace: u32,
+    pub groups: Vec<Group>,
+    pub parked: Vec<ParkedInit>,
+}
+
+/// The workspace a window opened from this tab is to show.
+pub fn workspace_of(s: &State, tab: Option<TabId>) -> u32 {
+    tab.and_then(|t| s.tabs.get(&t))
+        .map_or(DEFAULT_ID, |t| t.workspace)
 }
 
 impl WindowInit {
@@ -64,11 +86,15 @@ impl WindowInit {
                     url,
                     title: String::new(),
                     pinned: false,
+                    group: None,
                 })
                 .collect(),
             active: 0,
             bounds: None,
             maximized: false,
+            workspace: DEFAULT_ID,
+            groups: Vec::new(),
+            parked: Vec::new(),
         }
     }
     pub fn normal(urls: Vec<String>) -> Self {
@@ -156,6 +182,13 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
         }
     }
     let body = row.clone().unwrap_or_else(|| content.clone());
+    let workspace = if super::workspaces::offered(init.private, init.ai.is_some())
+        && s.workspaces.get(init.workspace).is_some()
+    {
+        init.workspace
+    } else {
+        DEFAULT_ID
+    };
 
     s.windows.insert(
         id,
@@ -173,6 +206,14 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             content: content.clone(),
             tabs: Vec::new(),
             active: None,
+            groups: Vec::new(),
+            workspace,
+            previous_workspace: DEFAULT_ID,
+            parked: BTreeMap::new(),
+            resume: None,
+            confirm: None,
+            checking: false,
+            close_approved: false,
             private: init.private,
             ai: init.ai,
             closing: false,
@@ -183,9 +224,11 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
         },
     );
 
-    let count = init.tabs.len();
+    // Groups get new ids: saved ones may clash with those handed out now.
+    let mut shown = Vec::new();
+    let ids = adopt_groups(s, id, workspace, init.groups, &mut shown);
     // (Popup windows start empty and adopt the popup's view right after.)
-    let active = init.active.min(count.saturating_sub(1));
+    let active = init.active.min(init.tabs.len().saturating_sub(1));
     let mut active_id = None;
     for (i, t) in init.tabs.into_iter().enumerate() {
         let opts = tabs::NewTab {
@@ -193,11 +236,43 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             lazy: i != active,
             pinned: t.pinned,
             title: t.title,
+            group: t.group.and_then(|g| ids.get(&g).copied()),
+            workspace: Some(workspace),
             ..Default::default()
         };
         let tab = tabs::new_tab(s, id, &t.url, opts);
         if i == active {
             active_id = tab;
+        }
+    }
+    for parked in init.parked {
+        let ws = parked.workspace;
+        if ws == workspace || s.workspaces.get(ws).is_none() || parked.tabs.is_empty() {
+            continue;
+        }
+        if let Some(w) = s.windows.get_mut(&id) {
+            w.parked.entry(ws).or_default();
+        }
+        let mut groups = Vec::new();
+        let ids = adopt_groups(s, id, ws, parked.groups, &mut groups);
+        let mut last = None;
+        for (i, t) in parked.tabs.into_iter().enumerate() {
+            let opts = tabs::NewTab {
+                background: true,
+                lazy: true,
+                pinned: t.pinned,
+                title: t.title,
+                group: t.group.and_then(|g| ids.get(&g).copied()),
+                workspace: Some(ws),
+                ..Default::default()
+            };
+            let tab = tabs::new_tab(s, id, &t.url, opts);
+            if i == parked.active {
+                last = tab;
+            }
+        }
+        if let Some(p) = s.windows.get_mut(&id).and_then(|w| w.parked.get_mut(&ws)) {
+            p.active = last;
         }
     }
     if let Some(tab) = active_id {
@@ -229,12 +304,79 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     Some(id)
 }
 
-/// Begin closing a window (from our own code, e.g. its last tab closed).
+/// Give a restored workspace its groups; returns saved id -> new id.
+fn adopt_groups(
+    s: &mut State,
+    win: WinId,
+    workspace: u32,
+    saved: Vec<Group>,
+    groups: &mut Vec<Group>,
+) -> HashMap<u32, u32> {
+    let mut ids = HashMap::new();
+    if !super::workspaces::here(s, win) {
+        return ids;
+    }
+    for mut group in saved {
+        let id = next_id();
+        ids.insert(group.id, id);
+        group.id = id;
+        groups.push(group);
+    }
+    if let Some(list) = s
+        .windows
+        .get_mut(&win)
+        .and_then(|w| w.groups_mut(workspace))
+    {
+        list.append(groups);
+    }
+    ids
+}
+
+/// Close a window (the user asked, or its last tab is gone). Pages with
+/// unsaved work are asked first, see `confirm`.
 pub fn close_window(s: &mut State, win: WinId) {
+    if s.windows.get(&win).is_some_and(|w| w.all_tabs().is_empty()) {
+        approve_close(s, win);
+    } else {
+        super::confirm::close_window(s, win);
+    }
+}
+
+/// Close it now.
+pub fn approve_close(s: &mut State, win: WinId) {
+    if let Some(w) = s.windows.get_mut(&win) {
+        w.close_approved = true;
+    }
     prepare_close(s, win);
+    // (Posted before the window's close, so they run first.)
+    super::confirm::end_hung(s, win);
     if let Some(window) = s.windows.get(&win).and_then(|w| w.window.clone()) {
         engine::post_local(move || window.close());
     }
+}
+
+/// Close everything (any unsaved work has been asked about).
+pub fn quit(s: &mut State) {
+    let ids: Vec<WinId> = s.windows.keys().copied().collect();
+    // Keep every normal window in the session, not just the last.
+    super::session::save(s, true);
+    s.session_frozen = true;
+    for id in ids {
+        approve_close(s, id);
+    }
+}
+
+/// The window manager asks to close: yes, or first ask the pages.
+fn may_close(s: &mut State, win: WinId) -> bool {
+    let Some(w) = s.windows.get(&win) else {
+        return true;
+    };
+    if w.closing || w.close_approved {
+        prepare_close(s, win);
+        return true;
+    }
+    later(move |s| close_window(s, win));
+    false
 }
 
 /// Runs before a window goes away: keeps the session if it is the last
@@ -250,7 +392,7 @@ fn prepare_close(s: &mut State, win: WinId) {
         .values()
         .filter(|o| o.id != win && !o.private && o.ai.is_none() && !o.closing)
         .count();
-    if !private && others == 0 {
+    if !private && others == 0 && !s.session_frozen {
         super::session::save(s, true);
         s.session_frozen = true;
     }
@@ -264,7 +406,8 @@ fn window_destroyed(s: &mut State, win: WinId) {
     let Some(w) = s.windows.remove(&win) else {
         return;
     };
-    for tab in w.tabs {
+    for tab in w.all_tabs() {
+        s.sleep_checks.remove(&tab);
         if let Some(t) = s.tabs.remove(&tab) {
             if let Some(b) = &t.browser {
                 // The browser closes with the view hierarchy; keep the id
@@ -474,8 +617,7 @@ wrap_window_delegate! {
             // When we close the window ourselves the state is borrowed and
             // the preparation already happened.
             let win = self.win_id;
-            with_state(|s| prepare_close(s, win));
-            1
+            with_state(|s| may_close(s, win)).unwrap_or(true) as ::std::os::raw::c_int
         }
 
         fn initial_bounds(&self, _window: Option<&mut Window>) -> Rect {

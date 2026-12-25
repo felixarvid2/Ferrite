@@ -4,12 +4,26 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::tab_groups::Group;
+
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct TabSnapshot {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    /// The id of its group in the same workspace.
+    pub group: Option<u32>,
+}
+
+/// The tabs that a window has in one workspace that it does not show.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ParkedSnapshot {
+    pub workspace: u32,
+    pub tabs: Vec<TabSnapshot>,
+    pub active: usize,
+    pub groups: Vec<Group>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
@@ -22,6 +36,10 @@ pub struct WindowSnapshot {
     pub maximized: bool,
     pub tabs: Vec<TabSnapshot>,
     pub active: usize,
+    /// The workspace shown (0 in older files: the default one).
+    pub workspace: u32,
+    pub groups: Vec<Group>,
+    pub parked: Vec<ParkedSnapshot>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -55,7 +73,9 @@ impl Session {
 
     /// True when there is no tab in any window.
     pub fn is_empty(&self) -> bool {
-        self.windows.iter().all(|w| w.tabs.is_empty())
+        self.windows
+            .iter()
+            .all(|w| w.tabs.is_empty() && w.parked.iter().all(|p| p.tabs.is_empty()))
     }
 }
 
@@ -75,8 +95,12 @@ mod tests {
                     url: "https://a.com/".into(),
                     title: "A".into(),
                     pinned: true,
+                    group: None,
                 }],
                 active: 0,
+                workspace: 1,
+                groups: vec![],
+                parked: vec![],
             }],
             clean_exit: false,
             saved_at: 42,
@@ -91,6 +115,31 @@ mod tests {
         s.save(&p).unwrap();
         assert!(!dir.path().join("sub/session.json.tmp").exists());
         assert_eq!(Session::load(&p), Some(s));
+    }
+
+    #[test]
+    fn older_files_load() {
+        let s: Session = serde_json::from_str(
+            r#"{"windows":[{"x":1,"tabs":[{"url":"https://a.com/","pinned":true}],"active":0}],
+                "clean_exit":false}"#,
+        )
+        .unwrap();
+        let w = &s.windows[0];
+        assert_eq!((w.workspace, w.tabs[0].group), (0, None));
+        assert!(w.groups.is_empty() && w.parked.is_empty() && !s.is_empty());
+    }
+
+    #[test]
+    fn parked_tabs_count() {
+        let mut s = sample();
+        let tabs = std::mem::take(&mut s.windows[0].tabs);
+        assert!(s.is_empty());
+        s.windows[0].parked.push(ParkedSnapshot {
+            workspace: 2,
+            tabs,
+            ..Default::default()
+        });
+        assert!(!s.is_empty());
     }
 
     #[test]

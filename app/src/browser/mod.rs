@@ -11,10 +11,13 @@ pub mod api;
 pub mod assets;
 pub mod cdp;
 pub mod commands;
+pub mod confirm;
 pub mod context_menu;
 pub mod downloads;
 pub mod drive;
 pub mod extensions;
+pub mod forms;
+pub mod groups;
 pub mod handlers;
 pub mod import;
 pub mod inject;
@@ -28,12 +31,14 @@ pub mod tabs;
 pub mod theme;
 pub mod updates;
 pub mod window;
+pub mod workspaces;
 
 use crate::engine::{self, cef_str};
 use crate::LaunchOptions;
 use cef::*;
 use ferrite_core::{
     closed_tabs::ClosedTabs, db::Database, profile::ProfilePaths, settings::Settings,
+    tab_groups::Group, workspaces::Workspaces,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -100,6 +105,10 @@ pub struct Tab {
     pub chrome_id: Option<i64>,
     /// Counts loads started in this tab (the MCP tools wait on it).
     pub load_seq: u64,
+    /// The workspace it is in (see `workspaces.rs`).
+    pub workspace: u32,
+    /// Its tab group, one of its workspace's in the same window.
+    pub group: Option<u32>,
 }
 
 impl Tab {
@@ -135,8 +144,21 @@ pub struct Win {
     /// The AI agent's panel, made the first time it is opened.
     pub agent: agent::Side,
     pub content: Panel,
+    /// The tabs, the one shown and the groups of the current workspace.
     pub tabs: Vec<TabId>,
     pub active: Option<TabId>,
+    pub groups: Vec<Group>,
+    pub workspace: u32,
+    pub previous_workspace: u32,
+    /// Those of the workspaces not shown.
+    pub parked: BTreeMap<u32, Parked>,
+    /// The tab to show after a change of workspace.
+    pub resume: Option<TabId>,
+    /// An open "are you sure?" bar, and whether one is being prepared.
+    pub confirm: Option<confirm::Confirm>,
+    pub checking: bool,
+    /// The window may close without asking its pages.
+    pub close_approved: bool,
     pub private: bool,
     /// An AI window, and whose: isolated in-memory context, leaves no traces.
     pub ai: Option<mcp::Who>,
@@ -148,7 +170,55 @@ pub struct Win {
     pub pending_focus_omnibox: bool,
 }
 
+/// A workspace's tabs in a window that shows another one.
+#[derive(Default)]
+pub struct Parked {
+    pub tabs: Vec<TabId>,
+    pub active: Option<TabId>,
+    pub groups: Vec<Group>,
+}
+
 impl Win {
+    /// The tabs of all workspaces, those shown first.
+    pub fn all_tabs(&self) -> Vec<TabId> {
+        self.tabs
+            .iter()
+            .chain(self.parked.values().flat_map(|p| &p.tabs))
+            .copied()
+            .collect()
+    }
+
+    /// The tabs of a workspace in this window, if it has any.
+    pub fn strip(&self, workspace: u32) -> Option<&[TabId]> {
+        if workspace == self.workspace {
+            Some(&self.tabs)
+        } else {
+            self.parked.get(&workspace).map(|p| p.tabs.as_slice())
+        }
+    }
+
+    pub fn groups_of(&self, workspace: u32) -> &[Group] {
+        if workspace == self.workspace {
+            &self.groups
+        } else {
+            self.parked
+                .get(&workspace)
+                .map_or(&[], |p| p.groups.as_slice())
+        }
+    }
+
+    pub fn groups_mut(&mut self, workspace: u32) -> Option<&mut Vec<Group>> {
+        if workspace == self.workspace {
+            Some(&mut self.groups)
+        } else {
+            self.parked.get_mut(&workspace).map(|p| &mut p.groups)
+        }
+    }
+
+    pub fn group_count(&self) -> usize {
+        self.groups.len() + self.parked.values().map(|p| p.groups.len()).sum::<usize>()
+    }
+
     pub fn ui_frame(&self) -> Option<Frame> {
         self.ui_browser.as_ref().and_then(|b| b.main_frame())
     }
@@ -182,6 +252,16 @@ pub struct State {
     pub manager_client: Client,
     pub extensions: extensions::Extensions,
     pub private_context: Option<RequestContext>,
+    /// The list of workspaces, and the contexts of those with own logins.
+    pub workspaces: Workspaces,
+    pub ws_contexts: HashMap<u32, RequestContext>,
+    /// Those of them whose profile is loaded, and tabs waiting for one.
+    pub ws_ready: HashSet<u32>,
+    pub ws_waiting: Vec<TabId>,
+    /// Tabs whose pages are being looked at before they are put to sleep.
+    pub sleep_checks: HashSet<TabId>,
+    /// Pages that did not answer before their window was closed.
+    pub hung_tabs: HashSet<TabId>,
     /// In-memory contexts of the AI windows, one for each AI (not the user's
     /// profile).
     pub ai_contexts: HashMap<mcp::Who, RequestContext>,
@@ -273,6 +353,15 @@ pub fn start() {
 
     scheme::register(None);
 
+    let mut workspaces = Workspaces::load(&paths.workspaces);
+    // Folders of deleted workspaces: nothing has opened them in this run.
+    if workspaces.remove_data(&paths.cef_cache) {
+        if let Err(err) = workspaces.save(&paths.workspaces) {
+            tracing::warn!("saving workspaces failed: {err:#}");
+        }
+    }
+    workspaces::COUNT.store(workspaces.list.len(), std::sync::atomic::Ordering::Relaxed);
+
     let state = State {
         paths,
         db,
@@ -288,6 +377,12 @@ pub fn start() {
         manager_client: handlers::make_client(handlers::ClientKind::Manager),
         extensions: extensions::Extensions::default(),
         private_context: None,
+        workspaces,
+        ws_contexts: HashMap::new(),
+        ws_ready: HashSet::new(),
+        ws_waiting: Vec::new(),
+        sleep_checks: HashSet::new(),
+        hung_tabs: HashSet::new(),
         ai_contexts: HashMap::new(),
         downloads: downloads::Downloads::default(),
         dirty: HashSet::new(),
@@ -383,6 +478,7 @@ pub fn before_shutdown() {
     with_state(|s| {
         s.downloads.cancel_all();
         session::mark_clean_exit(s);
+        workspaces::shutdown(s);
     });
 }
 
