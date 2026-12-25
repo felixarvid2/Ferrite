@@ -44,6 +44,11 @@ pub fn page_allowed(url: &str) -> bool {
     }
 }
 
+/// Is this address in the Chrome Web Store?
+pub fn is_store_url(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| is_store(&u))
+}
+
 /// The Chrome Web Store, at its present and its old address.
 fn is_store(url: &Url) -> bool {
     match url.host_str().map(|h| h.trim_end_matches('.')) {

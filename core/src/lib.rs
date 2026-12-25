@@ -18,7 +18,9 @@ pub mod profile;
 pub mod search;
 pub mod session;
 pub mod settings;
+pub mod tab_groups;
 pub mod update;
+pub mod workspaces;
 
 use std::path::Path;
 
