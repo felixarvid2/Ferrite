@@ -21,6 +21,7 @@ use super::mcp::{self, Facts, Who};
 use super::{agent, later, window, State, TabId, WinId};
 use ferrite_core::agent::acp::{Browser, Verdict};
 use ferrite_core::agent::redact::Redactor;
+use ferrite_core::i18n::{fill, tf, tr};
 use ferrite_core::settings::AgentApproval;
 use ferrite_mcp::http;
 use ferrite_mcp::policy::{self, Control};
@@ -28,6 +29,7 @@ use ferrite_mcp::rpc::{Backend, Offer, Server, ToolOutput};
 use ferrite_mcp::tools::Call;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Display;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -76,13 +78,17 @@ enum Kind {
 
 impl Grant {
     fn words(&self) -> String {
-        let what = match self.kind {
-            Kind::Open => "opening pages",
-            Kind::Act => "clicking and typing",
-        };
-        match &self.place {
-            Place::Own => format!("{what} in the agent's own window"),
-            Place::Tab(_, host) => format!("{what} on {host} in the tab you handed over"),
+        match (&self.place, self.kind) {
+            (Place::Own, Kind::Open) => tr("opening pages in the agent's own window").into(),
+            (Place::Own, Kind::Act) => tr("clicking and typing in the agent's own window").into(),
+            (Place::Tab(_, host), Kind::Open) => tf(
+                "opening pages on {host} in the tab you handed over",
+                &[("host", host)],
+            ),
+            (Place::Tab(_, host), Kind::Act) => tf(
+                "clicking and typing on {host} in the tab you handed over",
+                &[("host", host)],
+            ),
         }
     }
 }
@@ -181,7 +187,7 @@ pub fn forget_tab(s: &mut State, tab: TabId) {
 pub fn obstacle(s: &State, win: WinId) -> Option<&'static str> {
     let setup = s.windows.get(&win).and_then(|w| w.agent.setup());
     match setup {
-        Some(setup) if !setup.is_local() => Some("Only for an agent on this computer."),
+        Some(setup) if !setup.is_local() => Some(tr("Only for an agent on this computer.")),
         _ => None,
     }
 }
@@ -256,8 +262,9 @@ struct Listening {
 
 impl Listening {
     fn start(win: WinId) -> Result<Self, String> {
-        let failed = |e: std::io::Error| format!("Could not open the browser to the agent: {e}");
-        let token = http::new_token().ok_or("No random numbers to make a key from.")?;
+        let failed =
+            |e: std::io::Error| tf("Could not open the browser to the agent: {e}", &[("e", &e)]);
+        let token = http::new_token().ok_or_else(|| tr("No random numbers to make a key from."))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         let port = listener.local_addr().map_err(failed)?.port();
         let stop = Arc::new(AtomicBool::new(false));
@@ -385,44 +392,76 @@ struct Question {
 /// window, and not as the user. The title says all that matters, the longest
 /// and least trusted part last: a page chooses the name of its buttons.
 fn question(call: &Call, own: bool, here: &str, facts: Option<&Facts>) -> Question {
-    let what = match call {
-        Call::Click { .. } => "click",
-        Call::Type { submit: true, .. } => "type and press Enter in",
-        Call::Type { .. } => "type in",
-        Call::Back { .. } => "go back a page",
-        Call::Forward { .. } => "go forward a page",
-        Call::Reload { .. } => "load the page again",
-        _ => "open a page",
+    let target = facts.map(element_words);
+    let target: &[(&str, &dyn Display)] = match &target {
+        Some(target) => &[("element", target)],
+        None => &[("element", &"")],
+    };
+    let what = match (call, facts.is_some()) {
+        (Call::Click { .. }, true) => tf("click {element}", target),
+        (Call::Click { .. }, false) => tr("click").into(),
+        (Call::Type { submit: true, .. }, true) => tf("type and press Enter in {element}", target),
+        (Call::Type { submit: true, .. }, false) => tr("type and press Enter in").into(),
+        (Call::Type { .. }, true) => tf("type in {element}", target),
+        (Call::Type { .. }, false) => tr("type in").into(),
+        (Call::Back { .. }, _) => tr("go back a page").into(),
+        (Call::Forward { .. }, _) => tr("go forward a page").into(),
+        (Call::Reload { .. }, _) => tr("load the page again").into(),
+        _ => tr("open a page").into(),
     };
     let place = match call {
         Call::OpenTab { url } | Call::Navigate { url, .. } if url == "about:blank" => "",
         Call::OpenTab { url } | Call::Navigate { url, .. } => &mcp::host_of(url),
         _ => here,
     };
-    let mut title = if place.is_empty() {
-        String::from("In")
-    } else {
-        format!("On {place}, in")
+    let values: &[(&str, &dyn Display)] = &[("place", &place), ("action", &what)];
+    let title = match (place.is_empty(), own) {
+        (true, true) => tf("In its own window: {action}", values),
+        (true, false) => tf("In your tab, as you: {action}", values),
+        (false, true) => tf("On {place}, in its own window: {action}", values),
+        (false, false) => tf("On {place}, in your tab, as you: {action}", values),
     };
-    title.push_str(if own {
-        " its own window: "
-    } else {
-        " your tab, as you: "
-    });
-    title.push_str(what);
-    if let Some(f) = facts {
-        title.push_str(&if f.label.is_empty() {
-            format!(" a {} without a name", f.kind)
-        } else {
-            format!(" the {} “{}”", f.kind, f.label)
-        });
-    }
     let details = match call {
         Call::OpenTab { url } | Call::Navigate { url, .. } => url.clone(),
         Call::Type { text, .. } => text.clone(),
         _ => String::new(),
     };
     Question { title, details }
+}
+
+/// The element as the user is told of it. The kinds are those of
+/// `mcp::facts`.
+fn element_words(f: &Facts) -> String {
+    let link = f.kind.strip_prefix("link to ");
+    let values: &[(&str, &dyn Display)] = &[
+        ("label", &f.label),
+        ("kind", &f.kind),
+        ("site", &link.unwrap_or_default()),
+    ];
+    let named = !f.label.is_empty();
+    let text = match (link, f.kind.as_str()) {
+        (Some(_), _) if named => tr("the link to {site} “{label}”"),
+        (Some(_), _) => tr("a link to {site} without a name"),
+        (_, "link") if named => tr("the link “{label}”"),
+        (_, "link") => tr("a link without a name"),
+        (_, "button") if named => tr("the button “{label}”"),
+        (_, "button") => tr("a button without a name"),
+        (_, "field") if named => tr("the field “{label}”"),
+        (_, "field") => tr("a field without a name"),
+        (_, "password field") if named => tr("the password field “{label}”"),
+        (_, "password field") => tr("a password field without a name"),
+        (_, "list") if named => tr("the list “{label}”"),
+        (_, "list") => tr("a list without a name"),
+        (_, "checkbox") if named => tr("the checkbox “{label}”"),
+        (_, "checkbox") => tr("a checkbox without a name"),
+        (_, "radio") if named => tr("the radio button “{label}”"),
+        (_, "radio") => tr("a radio button without a name"),
+        (_, "element") if named => tr("the element “{label}”"),
+        (_, "element") => tr("a element without a name"),
+        _ if named => tr("the {kind} “{label}”"),
+        _ => tr("a {kind} without a name"),
+    };
+    fill(text, values)
 }
 
 /// Asks the user if need be. Runs on a connection's thread.

@@ -5,6 +5,8 @@ use super::{commands, later, WinId};
 use crate::engine::cef_str;
 use cef::*;
 use ferrite_core::commands::Command;
+use ferrite_core::i18n::{tf, tr};
+use ferrite_core::workspaces::color_label;
 
 const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (1, "New tab\tCtrl+T", Some(Command::NewTab)),
@@ -44,6 +46,40 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (16, "Settings", Some(Command::Settings)),
     (17, "Quit\tCtrl+Shift+Q", Some(Command::Quit)),
 ];
+
+/// The label of an entry of [`ITEMS`] or [`TAB_ITEMS`] in the user's language.
+fn item_label(label: &'static str) -> &'static str {
+    match label {
+        "New tab\tCtrl+T" => tr("New tab\tCtrl+T"),
+        "New window\tCtrl+N" => tr("New window\tCtrl+N"),
+        "New private window\tCtrl+Shift+N" => tr("New private window\tCtrl+Shift+N"),
+        "History\tCtrl+H" => tr("History\tCtrl+H"),
+        "Downloads\tCtrl+J" => tr("Downloads\tCtrl+J"),
+        "Bookmarks\tCtrl+Shift+O" => tr("Bookmarks\tCtrl+Shift+O"),
+        "Extensions" => tr("Extensions"),
+        "Show bookmarks bar\tCtrl+Shift+B" => tr("Show bookmarks bar\tCtrl+Shift+B"),
+        "Zoom in\tCtrl++" => tr("Zoom in\tCtrl++"),
+        "Zoom out\tCtrl+-" => tr("Zoom out\tCtrl+-"),
+        "Reset zoom\tCtrl+0" => tr("Reset zoom\tCtrl+0"),
+        "Full screen\tF11" => tr("Full screen\tF11"),
+        "Find in page…\tCtrl+F" => tr("Find in page…\tCtrl+F"),
+        "Reader view\tF9" => tr("Reader view\tF9"),
+        "Print…\tCtrl+P" => tr("Print…\tCtrl+P"),
+        "View page source\tCtrl+U" => tr("View page source\tCtrl+U"),
+        "Developer tools\tF12" => tr("Developer tools\tF12"),
+        "Ask the agent\tCtrl+Shift+A" => tr("Ask the agent\tCtrl+Shift+A"),
+        "Settings" => tr("Settings"),
+        "Quit\tCtrl+Shift+Q" => tr("Quit\tCtrl+Shift+Q"),
+        "Reload" => tr("Reload"),
+        "Duplicate" => tr("Duplicate"),
+        "Pin tab" => tr("Pin tab"),
+        "Close tab" => tr("Close tab"),
+        "Close other tabs" => tr("Close other tabs"),
+        "Close tabs to the right" => tr("Close tabs to the right"),
+        "Reopen closed tab" => tr("Reopen closed tab"),
+        _ => "",
+    }
+}
 
 /// Menu id of reader view (only on a page that can be read).
 const READER_ITEM: i32 = 21;
@@ -91,7 +127,10 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
     if let Some(u) = &update {
         model.add_item(
             UPDATE_ITEM,
-            Some(&cef_str(&format!("Update available: {}", u.version))),
+            Some(&cef_str(&tf(
+                "Update available: {version}",
+                &[("version", &u.version)],
+            ))),
         );
         model.add_separator();
     }
@@ -104,17 +143,18 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
             READER_ITEM => w.active.is_some_and(|t| super::reader::offered(s, t)),
             _ => true,
         } {
-            model.add_item(*id, Some(&cef_str(label)));
+            model.add_item(*id, Some(&cef_str(item_label(label))));
         }
         // Below the bookmarks entries.
         if *id == 6 && super::workspaces::offered(w.private, w.ai.is_some()) {
-            if let Some(sub) = model.add_sub_menu(WORKSPACES_ITEM, Some(&cef_str("Workspaces"))) {
+            if let Some(sub) = model.add_sub_menu(WORKSPACES_ITEM, Some(&cef_str(tr("Workspaces"))))
+            {
                 workspace_items(s, w, &sub);
             }
         }
     }
     if s.settings.show_bookmarks_bar {
-        model.set_label(7, Some(&cef_str("Hide bookmarks bar\tCtrl+Shift+B")));
+        model.set_label(7, Some(&cef_str(tr("Hide bookmarks bar\tCtrl+Shift+B"))));
     }
     // (x, y) is relative to the UI view; menus take screen coordinates.
     let mut point = Point { x, y };
@@ -179,21 +219,21 @@ pub fn show_extensions(s: &super::State, win: WinId, x: i32, y: i32) {
         let label = if e.enabled {
             name
         } else {
-            format!("{name} (off)")
+            tf("{name} (off)", &[("name", &name)])
         };
         model.add_item(id, Some(&cef_str(&label)));
         model.set_enabled(id, e.enabled as i32);
     }
     if !list.is_empty() {
         model.add_separator();
-        if let Some(sub) = model.add_sub_menu(PIN_MENU, Some(&cef_str("Show in toolbar"))) {
+        if let Some(sub) = model.add_sub_menu(PIN_MENU, Some(&cef_str(tr("Show in toolbar")))) {
             for (id, e) in (FIRST_PIN..).zip(list) {
                 sub.add_check_item(id, Some(&cef_str(&e.name.replace('&', "&&"))));
                 sub.set_checked(id, extension_hub::is_shown(s, &e.id) as i32);
             }
         }
     }
-    model.add_item(MANAGE_ITEM, Some(&cef_str("Manage extensions")));
+    model.add_item(MANAGE_ITEM, Some(&cef_str(tr("Manage extensions"))));
     model.add_item(STORE_ITEM, Some(&cef_str("Chrome Web Store")));
     let mut point = Point { x, y };
     w.ui_view.convert_point_to_screen(Some(&mut point));
@@ -258,11 +298,11 @@ pub fn show_extension(s: &super::State, win: WinId, id: &str, x: i32, y: i32) {
     }
     choices.replace(list);
     let options = super::extensions::find(s, id).is_some_and(|e| e.options.is_some());
-    model.add_item(OPTIONS_ITEM, Some(&cef_str("Options")));
+    model.add_item(OPTIONS_ITEM, Some(&cef_str(tr("Options"))));
     model.set_enabled(OPTIONS_ITEM, options as i32);
-    model.add_item(HIDE_ITEM, Some(&cef_str("Hide from toolbar")));
+    model.add_item(HIDE_ITEM, Some(&cef_str(tr("Hide from toolbar"))));
     model.add_separator();
-    model.add_item(MANAGE_ITEM, Some(&cef_str("Manage extensions")));
+    model.add_item(MANAGE_ITEM, Some(&cef_str(tr("Manage extensions"))));
     let mut point = Point { x, y };
     w.ui_view.convert_point_to_screen(Some(&mut point));
     window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPRIGHT);
@@ -331,9 +371,9 @@ pub fn show_tab_menu(
             model.add_separator();
         } else {
             let label = if *id == 103 && pinned {
-                "Unpin tab"
+                tr("Unpin tab")
             } else {
-                label
+                item_label(label)
             };
             model.add_item(*id, Some(&cef_str(label)));
         }
@@ -347,18 +387,18 @@ pub fn show_tab_menu(
     if let Some(controlled) = super::mcp::menu_state(s, agent, tab) {
         model.add_separator();
         let label = if controlled {
-            "Take back control from the agent"
+            tr("Take back control from the agent")
         } else {
-            "Let the agent control this tab"
+            tr("Let the agent control this tab")
         };
         model.add_item(109, Some(&cef_str(label)));
     }
     if let Some(controlled) = super::mcp::menu_state(s, super::mcp::Who::Client, tab) {
         model.add_separator();
         let label = if controlled {
-            "Take back control from AI"
+            tr("Take back control from AI")
         } else {
-            "Let AI control this tab"
+            tr("Let AI control this tab")
         };
         model.add_item(108, Some(&cef_str(label)));
     }
@@ -378,13 +418,18 @@ fn organise_items(s: &super::State, w: &super::Win, tab: super::TabId, model: &M
     let Some(t) = s.tabs.get(&tab) else { return };
     model.add_separator();
     if !t.pinned {
-        model.add_item(NEW_GROUP, Some(&cef_str("Add to new group")));
+        model.add_item(NEW_GROUP, Some(&cef_str(tr("Add to new group"))));
         let others: Vec<_> = w.groups.iter().filter(|g| Some(g.id) != t.group).collect();
         if !others.is_empty() {
-            if let Some(sub) = model.add_sub_menu(ADD_GROUP_MENU, Some(&cef_str("Add to group"))) {
+            if let Some(sub) =
+                model.add_sub_menu(ADD_GROUP_MENU, Some(&cef_str(tr("Add to group"))))
+            {
                 for g in others {
                     let name = if g.name.is_empty() {
-                        format!("Unnamed group ({})", g.color)
+                        tf(
+                            "Unnamed group ({color})",
+                            &[("color", &color_label(&g.color).to_lowercase())],
+                        )
                     } else {
                         g.name.replace('&', "&&")
                     };
@@ -394,15 +439,15 @@ fn organise_items(s: &super::State, w: &super::Win, tab: super::TabId, model: &M
             }
         }
         if t.group.is_some() {
-            model.add_item(LEAVE_GROUP, Some(&cef_str("Remove from group")));
+            model.add_item(LEAVE_GROUP, Some(&cef_str(tr("Remove from group"))));
         }
     }
     if s.workspaces.list.len() > 1 {
-        if let Some(sub) = model.add_sub_menu(MOVE_MENU, Some(&cef_str("Move to workspace"))) {
+        if let Some(sub) = model.add_sub_menu(MOVE_MENU, Some(&cef_str(tr("Move to workspace")))) {
             for ws in s.workspaces.list.iter().filter(|x| x.id != t.workspace) {
-                let mut name = ws.name.replace('&', "&&");
+                let mut name = ws.display_name().replace('&', "&&");
                 if super::workspaces::reloads(s, tab, ws.id) {
-                    name.push_str(" (reloads the page)");
+                    name = tf("{name} (reloads the page)", &[("name", &name)]);
                 }
                 let id = i32::try_from(ws.id).unwrap_or(0);
                 sub.add_item(MOVE_TO + id, Some(&cef_str(&name)));
@@ -415,13 +460,13 @@ fn organise_items(s: &super::State, w: &super::Win, tab: super::TabId, model: &M
 fn workspace_items(s: &super::State, w: &super::Win, model: &MenuModel) {
     for ws in &s.workspaces.list {
         let id = WORKSPACE_SWITCH + i32::try_from(ws.id).unwrap_or(0);
-        model.add_check_item(id, Some(&cef_str(&ws.name.replace('&', "&&"))));
+        model.add_check_item(id, Some(&cef_str(&ws.display_name().replace('&', "&&"))));
         model.set_checked(id, (ws.id == w.workspace) as i32);
     }
     model.add_separator();
-    model.add_item(WORKSPACE_NEW, Some(&cef_str("New workspace…")));
-    model.add_item(WORKSPACE_EDIT, Some(&cef_str("Edit workspace…")));
-    model.add_item(WORKSPACE_DELETE, Some(&cef_str("Delete workspace…")));
+    model.add_item(WORKSPACE_NEW, Some(&cef_str(tr("New workspace…"))));
+    model.add_item(WORKSPACE_EDIT, Some(&cef_str(tr("Edit workspace…"))));
+    model.add_item(WORKSPACE_DELETE, Some(&cef_str(tr("Delete workspace…"))));
     if w.workspace == ferrite_core::workspaces::DEFAULT_ID {
         model.set_enabled(WORKSPACE_DELETE, 0);
     }
@@ -498,22 +543,22 @@ pub fn show_group_menu(s: &super::State, win: WinId, group: u32, x: i32, y: i32,
     let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
         return;
     };
-    let label = if g.collapsed { "Expand" } else { "Collapse" };
+    let label = if g.collapsed {
+        tr("Expand")
+    } else {
+        tr("Collapse")
+    };
     model.add_item(GROUP_TOGGLE, Some(&cef_str(label)));
-    model.add_item(GROUP_RENAME, Some(&cef_str("Rename…")));
-    if let Some(sub) = model.add_sub_menu(GROUP_COLOR_MENU, Some(&cef_str("Colour"))) {
+    model.add_item(GROUP_RENAME, Some(&cef_str(tr("Rename…"))));
+    if let Some(sub) = model.add_sub_menu(GROUP_COLOR_MENU, Some(&cef_str(tr("Colour")))) {
         for (id, color) in (GROUP_COLOR..).zip(ferrite_core::workspaces::COLORS) {
-            let mut name = color.to_string();
-            if let Some(first) = name.get_mut(0..1) {
-                first.make_ascii_uppercase();
-            }
-            sub.add_check_item(id, Some(&cef_str(&name)));
+            sub.add_check_item(id, Some(&cef_str(&color_label(color))));
             sub.set_checked(id, (g.color == color) as i32);
         }
     }
     model.add_separator();
-    model.add_item(GROUP_UNGROUP, Some(&cef_str("Ungroup")));
-    model.add_item(GROUP_CLOSE, Some(&cef_str("Close group")));
+    model.add_item(GROUP_UNGROUP, Some(&cef_str(tr("Ungroup"))));
+    model.add_item(GROUP_CLOSE, Some(&cef_str(tr("Close group"))));
     let mut point = Point { x, y };
     match (from_side, &w.side_view) {
         (true, Some(side)) => side.convert_point_to_screen(Some(&mut point)),
@@ -652,13 +697,14 @@ pub fn show_blocking_menu(s: &super::State, win: WinId, x: i32, y: i32) {
     let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
         return;
     };
-    model.add_item(201, Some(&cef_str(&format!("{count} blocked on {site}"))));
+    let blocked = tf("{n} blocked on {site}", &[("n", &count), ("site", &site)]);
+    model.add_item(201, Some(&cef_str(&blocked)));
     model.set_enabled(201, 0);
     model.add_separator();
     let label = if off {
-        "Turn on blocking on this site"
+        tr("Turn on blocking on this site")
     } else {
-        "Turn off blocking on this site"
+        tr("Turn off blocking on this site")
     };
     model.add_item(202, Some(&cef_str(label)));
     let mut point = Point { x, y };
@@ -713,5 +759,18 @@ fn agent_of(s: &super::State, win: WinId, tab: super::TabId) -> super::mcp::Who 
             t.ai_who
         }
         _ => super::mcp::Who::Agent(win),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_static_entry_has_a_label() {
+        let entries = ITEMS.iter().map(|(_, label, _)| label);
+        for label in entries.chain(TAB_ITEMS.iter().map(|(_, label)| label)) {
+            assert_eq!(item_label(label), *label);
+        }
     }
 }

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{tf, tr};
+
 /// The workspace that is always there and cannot be deleted.
 pub const DEFAULT_ID: u32 = 1;
 
@@ -17,6 +19,22 @@ pub const COLORS: [&str; 8] = [
     "grey", "blue", "green", "amber", "red", "pink", "purple", "teal",
 ];
 
+/// One of [`COLORS`] as shown to the user.
+pub fn color_label(color: &str) -> String {
+    let label = match color {
+        "grey" => tr("Grey"),
+        "blue" => tr("Blue"),
+        "green" => tr("Green"),
+        "amber" => tr("Amber"),
+        "red" => tr("Red"),
+        "pink" => tr("Pink"),
+        "purple" => tr("Purple"),
+        "teal" => tr("Teal"),
+        _ => return color.to_string(),
+    };
+    label.to_string()
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Workspace {
@@ -25,6 +43,18 @@ pub struct Workspace {
     pub color: String,
     /// Its own cookies and site data. Set when it is made, never changed.
     pub own_logins: bool,
+}
+
+impl Workspace {
+    /// The name to show: the first workspace's is stored in English until the
+    /// user changes it.
+    pub fn display_name(&self) -> &str {
+        if self.id == DEFAULT_ID && self.name == "Default" {
+            tr("Default")
+        } else {
+            &self.name
+        }
+    }
 }
 
 impl Default for Workspace {
@@ -63,10 +93,13 @@ pub fn clean_name(name: &str) -> Result<String> {
     let name = name.trim();
     let length = name.chars().count();
     if length == 0 || length > MAX_NAME {
-        bail!("a name has 1 to {MAX_NAME} characters");
+        bail!(tf(
+            "a name has 1 to {max} characters",
+            &[("max", &MAX_NAME)]
+        ));
     }
     if name.chars().any(char::is_control) {
-        bail!("a name cannot have control characters");
+        bail!(tr("a name cannot have control characters"));
     }
     Ok(name.to_string())
 }
@@ -130,7 +163,7 @@ impl Workspaces {
 
     pub fn add(&mut self, name: &str, color: &str, own_logins: bool) -> Result<u32> {
         if self.list.len() >= MAX_WORKSPACES {
-            bail!("there are too many workspaces");
+            bail!(tr("there are too many workspaces"));
         }
         let workspace = Workspace {
             id: self.next_id.max(DEFAULT_ID + 1),
@@ -159,7 +192,7 @@ impl Workspaces {
     /// Remove a workspace; its data folder is to be removed at the next start.
     pub fn delete(&mut self, id: u32) -> Result<Workspace> {
         if id == DEFAULT_ID {
-            bail!("the default workspace cannot be deleted");
+            bail!(tr("the default workspace cannot be deleted"));
         }
         let at = self
             .list

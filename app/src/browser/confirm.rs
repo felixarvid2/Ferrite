@@ -6,6 +6,7 @@ use super::forms::{self, Want};
 use super::{later, next_id, window, workspaces, State, TabId, WinId};
 use crate::engine;
 use cef::*;
+use ferrite_core::i18n::{tf, tr};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +19,9 @@ pub enum Action {
     MoveTab(TabId, u32),
 }
 
-const LOSS: &str = "What you wrote or did on these pages may not be saved.";
+fn loss() -> &'static str {
+    tr("What you wrote or did on these pages may not be saved.")
+}
 
 pub struct Confirm {
     pub id: u64,
@@ -204,10 +207,10 @@ pub fn close_window(s: &mut State, win: WinId) {
                 s,
                 win,
                 Action::CloseWindow,
-                "Close this window?".into(),
-                LOSS.into(),
+                tr("Close this window?").into(),
+                loss().into(),
                 asked,
-                "Close window",
+                tr("Close window"),
             );
         }
     });
@@ -249,10 +252,10 @@ pub fn quit(s: &mut State, win: WinId) {
                 s,
                 ask_in,
                 Action::Quit,
-                "Quit Ferrite?".into(),
-                LOSS.into(),
+                tr("Quit Ferrite?").into(),
+                loss().into(),
                 asked,
-                "Quit",
+                tr("Quit"),
             );
         }
     });
@@ -276,18 +279,22 @@ pub fn delete_workspace(s: &mut State, win: WinId, id: u32) {
             return;
         };
         let mut message = match count {
-            0 => "It has no open tabs.".to_string(),
-            1 => "Its tab is closed.".to_string(),
-            n => format!("Its {n} tabs are closed."),
+            0 => tr("It has no open tabs.").to_string(),
+            1 => tr("Its tab is closed.").to_string(),
+            n => tf("Its {n} tabs are closed.", &[("n", &n)]),
         };
         if workspace.own_logins {
-            message.push_str(" Its cookies, logins and site data are removed.");
+            message.push(' ');
+            message.push_str(tr("Its cookies, logins and site data are removed."));
         }
         if !asked.is_empty() {
             message.push(' ');
-            message.push_str(LOSS);
+            message.push_str(loss());
         }
-        let title = format!("Delete the workspace “{}”?", workspace.name);
+        let title = tf(
+            "Delete the workspace “{name}”?",
+            &[("name", &workspace.display_name())],
+        );
         show(
             s,
             win,
@@ -295,7 +302,7 @@ pub fn delete_workspace(s: &mut State, win: WinId, id: u32) {
             title,
             message,
             asked,
-            "Delete",
+            tr("Delete"),
         );
     });
 }
@@ -326,10 +333,10 @@ pub fn move_tab(s: &mut State, tab: TabId, to: u32) {
                 s,
                 win,
                 Action::MoveTab(tab, to),
-                "Move and reload the page?".into(),
-                "The page is loaded again there. What you did on it may be lost.".into(),
+                tr("Move and reload the page?").into(),
+                tr("The page is loaded again there. What you did on it may be lost.").into(),
                 asked,
-                "Move",
+                tr("Move"),
             );
         }
     });

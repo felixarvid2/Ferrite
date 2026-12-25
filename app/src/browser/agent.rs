@@ -21,6 +21,7 @@ use ferrite_core::agent::chat::{Chat, Do, Status};
 use ferrite_core::agent::link::Link;
 use ferrite_core::agent::question::Page;
 use ferrite_core::agent::setup::{self, Setup};
+use ferrite_core::i18n::{tf, tr};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -217,7 +218,7 @@ pub fn handle(s: &mut State, win: WinId, command: &str, args: &Value) -> Result<
         "open" => {
             let url = url::Url::parse(text("url")?)?;
             if !matches!(url.scheme(), "http" | "https") {
-                bail!("only web pages can be opened");
+                bail!(tr("only web pages can be opened"));
             }
             tabs::new_tab(s, win, url.as_str(), tabs::NewTab::foreground());
         }
@@ -274,16 +275,19 @@ fn side_of(s: &mut State, win: WinId) -> Option<&mut Side> {
 fn ask(s: &mut State, win: WinId, question: &str, page: bool, ready_made: bool) -> Result<()> {
     let question = question.trim().to_string();
     if question.is_empty() {
-        bail!("write a question first");
+        bail!(tr("write a question first"));
     }
     if question.chars().count() > MAX_QUESTION {
-        bail!("the question is too long");
+        bail!(tr("the question is too long"));
     }
     // Read again for every question: the rules may have changed.
-    let setup = Setup::load().map_err(|e| anyhow!("Nothing was sent: {e}"))?;
-    setup
-        .redactor()
-        .map_err(|e| anyhow!("Nothing was sent: the privacy rules cannot be read: {e}"))?;
+    let setup = Setup::load().map_err(|e| anyhow!(tf("Nothing was sent: {e}", &[("e", &e)])))?;
+    setup.redactor().map_err(|e| {
+        anyhow!(tf(
+            "Nothing was sent: the privacy rules cannot be read: {e}",
+            &[("e", &e)]
+        ))
+    })?;
     let tab = page.then(|| s.active_tab(win)).flatten();
     let shared = tab
         .and_then(|t| s.tabs.get(&t))
@@ -293,7 +297,7 @@ fn ask(s: &mut State, win: WinId, question: &str, page: bool, ready_made: bool) 
         bail!("no window");
     };
     if side.reading.is_some() || side.chat.busy() {
-        bail!("the agent is still answering");
+        bail!(tr("the agent is still answering"));
     }
     side.setup = Some(setup);
     side.asks += 1;
@@ -333,7 +337,7 @@ fn asked(
     let redactor = side
         .setup
         .as_ref()
-        .ok_or_else(|| "no settings".to_string())
+        .ok_or_else(|| tr("no settings").to_string())
         .and_then(Setup::redactor);
     let action = match (page, redactor) {
         (Ok(page), Ok(redactor)) => side.chat.ask(
@@ -345,8 +349,8 @@ fn asked(
             side.drive.as_ref().and_then(Drive::browser),
         ),
         (Err(why), _) | (_, Err(why)) => {
-            side.chat
-                .problem(format!("Nothing was sent: {why}\n“{question}”"));
+            let text = tf("Nothing was sent: {why}", &[("why", &why)]);
+            side.chat.problem(format!("{text}\n“{question}”"));
             None
         }
     };
@@ -373,7 +377,7 @@ fn connect(side: &mut Side, win: WinId) {
             }));
         }
         (_, secret) => {
-            let why = secret.err().unwrap_or_else(|| "no settings".into());
+            let why = secret.err().unwrap_or_else(|| tr("no settings").into());
             side.chat.on_event(Event::Lost(why));
         }
     }
@@ -428,7 +432,7 @@ fn may_share(url: &str, setup: Option<&Setup>) -> Result<bool, &'static str> {
     }
     match (local_path(url), setup) {
         (Some(path), Some(setup)) if !setup.hides(&path) => Ok(true),
-        _ => Err("This file is kept from the agent."),
+        _ => Err(tr("This file is kept from the agent.")),
     }
 }
 
@@ -437,7 +441,7 @@ fn shareable(t: &Tab, setup: Option<&Setup>) -> Result<bool, &'static str> {
         return Ok(false);
     }
     match may_share(&t.url, setup)? {
-        true if t.crashed || t.browser.is_none() => Err("The page is not loaded."),
+        true if t.crashed || t.browser.is_none() => Err(tr("The page is not loaded.")),
         yes => Ok(yes),
     }
 }
@@ -447,11 +451,11 @@ fn shareable(t: &Tab, setup: Option<&Setup>) -> Result<bool, &'static str> {
 fn still_shareable(s: &State, win: WinId, tab: TabId, page: Page) -> Result<Page, String> {
     let setup = s.windows.get(&win).and_then(|w| w.agent.setup.as_ref());
     if s.tabs.get(&tab).map(|t| t.win) != Some(win) {
-        return Err("the tab was closed.".into());
+        return Err(tr("the tab was closed.").into());
     }
     match may_share(&page.url, setup) {
         Ok(true) => Ok(page),
-        Ok(false) => Err("the page cannot be shared.".into()),
+        Ok(false) => Err(tr("the page cannot be shared.").into()),
         Err(why) => Err(why.into()),
     }
 }
@@ -485,15 +489,17 @@ fn read_page(browser: Browser, done: impl FnOnce(Result<Page, String>) + 'static
                         json!({ "expression": read_script(), "contextId": context, "returnByValue": true }),
                         |_, r| done(r.and_then(|v| page_of(&v))),
                     ),
-                    _ => done(Err(UNREADABLE.into())),
+                    _ => done(Err(unreadable())),
                 },
             ),
-            _ => done(Err(UNREADABLE.into())),
+            _ => done(Err(unreadable())),
         },
     );
 }
 
-const UNREADABLE: &str = "the page could not be read.";
+fn unreadable() -> String {
+    tr("the page could not be read.").into()
+}
 
 fn page_of(answer: &Value) -> Result<Page, String> {
     let get = |key: &str| {
@@ -503,7 +509,7 @@ fn page_of(answer: &Value) -> Result<Page, String> {
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    let url = get("url").ok_or(UNREADABLE)?;
+    let url = get("url").ok_or_else(unreadable)?;
     Ok(Page {
         url,
         title: get("title").unwrap_or_default(),
@@ -540,7 +546,7 @@ fn cdp_step(
         if sent.is_none() {
             let next = next.borrow_mut().take();
             if let Some(next) = next {
-                next(browser, Err(UNREADABLE.into()));
+                next(browser, Err(unreadable()));
             }
         }
     });
@@ -623,7 +629,7 @@ fn context(s: &State, win: WinId) -> Value {
                      "handed": handed, "tab": w.active, "allowed": drive::allowed(s, win) },
         "approval": s.settings.agent_approval,
         "page": page,
-        "provider": setup.map_or(Some("the agent"), |s| s.provider.as_deref()),
+        "provider": setup.map_or_else(|| Some(tr("the agent")), |s| s.provider.as_deref()),
         "theme": s.settings.theme,
         "color_theme": s.settings.color_theme,
     })

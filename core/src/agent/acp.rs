@@ -10,12 +10,19 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
+use crate::i18n::tr;
+
 const PROTOCOL_VERSION: u64 = 1;
 /// goose's working directory for sessions: the agent's own home.
 const AGENT_CWD: &str = "/var/lib/ai";
 const MAX_ARGS_SHOWN: usize = 600;
-const NO_BROWSER: &str = "this version of goose cannot be given the browser. Turn off \
-     \u{201c}Let the agent control the browser\u{201d} and ask again";
+fn no_browser() -> String {
+    tr(
+        "this version of goose cannot be given the browser. Turn off \
+        “Let the agent control the browser” and ask again",
+    )
+    .into()
+}
 
 /// From the connection to the browser.
 #[derive(Debug, Clone)]
@@ -188,16 +195,16 @@ impl Talk {
         let mut step = Step::default();
         match command {
             Command::Prompt { text, browser } => match (self.session.clone(), self.prompting) {
-                (None, _) => step
-                    .events
-                    .push(Event::Unsent(Some("the session is not open yet".into()))),
+                (None, _) => step.events.push(Event::Unsent(Some(
+                    tr("the session is not open yet").into(),
+                ))),
                 (Some(_), true) => step
                     .events
-                    .push(Event::Failed("the agent is still answering".into())),
+                    .push(Event::Failed(tr("the agent is still answering").into())),
                 (Some(sid), false) => match browser {
                     Some(b) if self.browser.as_ref() != Some(&b) => {
                         if !(self.takes_servers && self.can_load) {
-                            step.events.push(Event::Unsent(Some(NO_BROWSER.into())));
+                            step.events.push(Event::Unsent(Some(no_browser())));
                             return step;
                         }
                         let params = json!({"sessionId": sid, "cwd": AGENT_CWD,
@@ -257,7 +264,7 @@ impl Talk {
                     self.takes_servers = can("mcpCapabilities/http");
                     self.can_load = can("loadSession");
                     if self.browser.is_some() && !self.takes_servers {
-                        return Err(NO_BROWSER.into());
+                        return Err(no_browser());
                     }
                     // These come on top of the extensions of goose's config.yaml.
                     let params =
@@ -269,7 +276,7 @@ impl Talk {
                     let sid = result
                         .get("sessionId")
                         .and_then(Value::as_str)
-                        .ok_or("goose sent no session id")?;
+                        .ok_or_else(|| tr("goose sent no session id"))?;
                     self.session = Some(sid.to_string());
                     step.events.push(Event::Open);
                 }

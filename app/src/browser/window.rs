@@ -16,6 +16,7 @@ use super::{
 use crate::engine::{self, cef_str};
 use cef::*;
 use ferrite_core::closed_tabs::ClosedTabs;
+use ferrite_core::i18n::tr;
 use ferrite_core::tab_groups::Group;
 use ferrite_core::workspaces::DEFAULT_ID;
 use std::cell::Cell;
@@ -812,10 +813,10 @@ const WM_CLASS_CLASS: &str = ferrite_mcp::edition::WM_CLASS;
 /// Native window title (also the title-bar suffix after the page title).
 fn window_name(private: bool, ai: bool) -> &'static str {
     match (ferrite_mcp::edition::MCP_EDITION, private, ai) {
-        (false, true, _) => "Ferrite (Private)",
-        (false, _, true) => "Ferrite (AI)",
-        (true, true, _) => "Ferrite-mcp (Private)",
-        (true, _, true) => "Ferrite-mcp (AI)",
+        (false, true, _) => tr("Ferrite (Private)"),
+        (false, _, true) => tr("Ferrite (AI)"),
+        (true, true, _) => tr("Ferrite-mcp (Private)"),
+        (true, _, true) => tr("Ferrite-mcp (AI)"),
         _ => ferrite_mcp::edition::APP_NAME,
     }
 }

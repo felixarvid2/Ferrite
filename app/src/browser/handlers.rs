@@ -8,6 +8,7 @@ use super::{
 use crate::engine::{from_userfree, opt_str};
 use cef::*;
 use ferrite_core::commands::{is_escape, match_shortcut};
+use ferrite_core::i18n::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Send `DNT: 1` and `Sec-GPC: 1` with every request (privacy setting).
@@ -729,7 +730,7 @@ wrap_request_handler! {
                 let id = id_of(&browser);
                 later(move |s| {
                     if let Some(win) = s.win_of_browser(id) {
-                        let text = "Extensions are not available in workspaces with their own logins";
+                        let text = tr("Extensions are not available in workspaces with their own logins");
                         s.ui_call(win, "toast", &serde_json::json!(text));
                     }
                 });

@@ -25,6 +25,7 @@ use crate::engine::{self, cef_str, from_userfree};
 use cef::*;
 use ferrite_core::extension_ui::Menus;
 use ferrite_core::extensions::{installed, is_page_of, may_open, page_url, Extension};
+use ferrite_core::i18n::tr;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -718,7 +719,7 @@ wrap_window_delegate! {
             let Some(window) = window else { return };
             window.set_to_fill_layout();
             window.add_child_view(Some(&mut View::from(&self.view)));
-            window.set_title(Some(&cef_str("Extensions - Ferrite")));
+            window.set_title(Some(&cef_str(tr("Extensions - Ferrite"))));
             window.show();
             window::set_wm_class(window);
         }

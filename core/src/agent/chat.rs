@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::acp::{Browser, Command, Event, Permission, Verdict, BROWSER};
 use super::question::{self, Page};
 use super::redact::Redactor;
+use crate::i18n::{tf, tr};
 use crate::settings::AgentApproval;
 
 /// The longest answer kept, in characters.
@@ -193,7 +194,7 @@ impl Chat {
         }
         if std::mem::take(&mut self.forgotten) {
             self.note(
-                "Connected again, in a new conversation: the agent does not remember what is above."
+                tr("Connected again, in a new conversation: the agent does not remember what is above.")
                     .into(),
             );
         }
@@ -290,7 +291,7 @@ impl Chat {
             .position(|a| matches!(a.from, Asker::Browser(t) if t == ticket));
         if let Some(ask) = at.and_then(|i| self.asks.remove(i)) {
             self.state_changed = true;
-            self.note(format!("Not answered: {}", ask.title));
+            self.note(tf("Not answered: {title}", &[("title", &ask.title)]));
         }
     }
 
@@ -313,7 +314,8 @@ impl Chat {
 
     pub fn control_ended(&mut self) {
         self.note(
-            "The conversation with the agent ended, so it no longer controls the browser.".into(),
+            tr("The conversation with the agent ended, so it no longer controls the browser.")
+                .into(),
         );
     }
 
@@ -383,7 +385,10 @@ impl Chat {
                     send.push(Command::Answer { permission, allow });
                 } else if self.approval == AgentApproval::AllowAll && permission.can_allow() {
                     let title = policy::sanitize(&permission.title);
-                    self.note(format!("Allowed by your settings: {title}"));
+                    self.note(tf(
+                        "Allowed by your settings: {title}",
+                        &[("title", &title)],
+                    ));
                     let allow = true;
                     send.push(Command::Answer { permission, allow });
                 } else {
@@ -404,16 +409,17 @@ impl Chat {
                 self.tools.clear();
                 self.set_status(Status::Ready);
                 if stopped {
-                    self.note("Stopped".into());
+                    self.note(tr("Stopped").into());
                 }
             }
             Event::Failed(e) if working => {
                 send.extend(self.deny_all());
                 self.tools.clear();
                 self.set_status(Status::Ready);
-                self.problem(format!(
+                self.problem(tf(
                     "No answer: {e}. If the network or the provider is down, the local model \
-                     takes over with: sudo ai-local on"
+                     takes over with: sudo ai-local on",
+                    &[("e", &e)],
                 ));
             }
             _ => {}
@@ -431,7 +437,7 @@ impl Chat {
             self.memory = Memory::new();
             self.forgotten |= std::mem::take(&mut self.opened);
             self.set_status(Status::Off);
-            self.note("Stopped".into());
+            self.note(tr("Stopped").into());
         } else if self.status == Status::Working {
             send.extend(self.deny_all());
             send.push(Command::Cancel);
@@ -467,11 +473,12 @@ impl Chat {
             Asker::Browser(ticket) => (verdict, Command::Verdict { ticket, verdict }),
         };
         self.note(match (verdict, remember) {
-            (Verdict::Deny, _) => format!("Denied: {title}"),
-            (Verdict::Always, Some(what)) => {
-                format!("Allowed: {title}. For this conversation: {what}")
-            }
-            _ => format!("Allowed once: {title}"),
+            (Verdict::Deny, _) => tf("Denied: {title}", &[("title", &title)]),
+            (Verdict::Always, Some(what)) => tf(
+                "Allowed: {title}. For this conversation: {what}",
+                &[("title", &title), ("what", &what)],
+            ),
+            _ => tf("Allowed once: {title}", &[("title", &title)]),
         });
         Some(command)
     }

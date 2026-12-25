@@ -390,8 +390,8 @@ function makeEntry(entry, index) {
   const node = el("div", "entry " + entry.kind);
   if (entry.kind === "you") {
     node.append(el("div", "bubble", entry.text));
-    if (entry.page != null) node.append(el("div", "with-page", "with the page “" + entry.page + "”"));
-    const toggle = el("button", "quiet", "Show what was sent");
+    if (entry.page != null) node.append(el("div", "with-page", t("with the page “{page}”", { page: entry.page })));
+    const toggle = el("button", "quiet", t("Show what was sent"));
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", "false");
     let pre = null, waiting = false;
@@ -406,7 +406,7 @@ function makeEntry(entry, index) {
         } catch (e) { showError(e); return; } finally { waiting = false; }
       }
       pre.hidden = !pre.hidden;
-      toggle.textContent = pre.hidden ? "Show what was sent" : "Hide what was sent";
+      toggle.textContent = pre.hidden ? t("Show what was sent") : t("Hide what was sent");
       toggle.setAttribute("aria-expanded", String(!pre.hidden));
     };
     node.append(toggle);
@@ -416,7 +416,7 @@ function makeEntry(entry, index) {
   } else if (entry.kind === "tool") {
     node.innerHTML = TOOL_ICON;
     const text = el("span", "", entry.title);
-    if (entry.failed) text.append(" · ", el("span", "failed", "failed"));
+    if (entry.failed) text.append(" · ", el("span", "failed", t("failed")));
     node.append(text);
   } else {
     node.textContent = entry.text;
@@ -450,13 +450,13 @@ function renderPermission() {
   if (!p) { if (hadFocus) input.focus(); return; }
   // What the browser asks for itself can be allowed for the conversation.
   const more = p.remember != null, browser = !!p.browser;
-  $("perm-head").textContent = browser ? "The agent wants to use the browser" : "The agent wants to use a tool";
+  $("perm-head").textContent = browser ? t("The agent wants to use the browser") : t("The agent wants to use a tool");
   $("perm-title").textContent = visible(p.title);
   const args = visible(typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments, null, 2));
   $("perm-args").textContent = args;
   $("perm-args").hidden = !args;
   $("perm-remember").hidden = $("always").hidden = !more;
-  $("perm-remember").textContent = more ? "For this conversation: " + visible(p.remember) + "." : "";
+  $("perm-remember").textContent = more ? t("For this conversation: {what}.", { what: visible(p.remember) }) : "";
   $("perm-args").scrollTop = 0;
   shownAt = performance.now();
   const allow = [$("allow"), $("always")];
@@ -469,9 +469,9 @@ function renderShare() {
   const button = $("share"), p = state.page, ok = canShare(), on = ok && share;
   button.disabled = !ok;
   button.setAttribute("aria-checked", String(on));
-  $("share-page").textContent = p ? [p.title, p.host].filter(Boolean).join(" · ") : "No page";
+  $("share-page").textContent = p ? [p.title, p.host].filter(Boolean).join(" · ") : t("No page");
   button.title = p ? [p.title, p.host].filter(Boolean).join("\n") : "";
-  $("share-state").textContent = p && !ok && p.why ? p.why : on ? "This page is sent with your question" : "The page is not sent";
+  $("share-state").textContent = p && !ok && p.why ? p.why : on ? t("This page is sent with your question") : t("The page is not sent");
 }
 
 function renderControl() {
@@ -480,18 +480,20 @@ function renderControl() {
   button.setAttribute("aria-checked", String(on));
   const free = !!state.approval && state.approval !== "ask", allowed = on && !free && c.allowed || [];
   $("unasked").hidden = state.approval !== "allow_all";
-  $("control-state").textContent = on ? "In its own window, without your logins. " + (free ? "It does not ask first." : allowed.length ? "It asks, except about what you have allowed." : "It asks before it opens, clicks or types.")
-    : c.why || "Off: it cannot open, click or type anything";
+  $("control-state").textContent = on ? (free ? t("In its own window, without your logins. It does not ask first.")
+      : allowed.length ? t("In its own window, without your logins. It asks, except about what you have allowed.")
+      : t("In its own window, without your logins. It asks before it opens, clicks or types."))
+    : c.why || t("Off: it cannot open, click or type anything");
   $("allowed").hidden = !allowed.length;
-  $("allowed-text").textContent = "Allowed: " + visible(allowed.join("; "));
+  $("allowed-text").textContent = t("Allowed: {what}", { what: visible(allowed.join("; ")) });
   $("hand").hidden = !on || c.handed == null;
-  $("hand-text").textContent = c.handed ? "It may also use this tab, as you" : "It cannot use this tab";
-  $("hand-over").textContent = c.handed ? "Take back" : "Hand over this tab";
+  $("hand-text").textContent = c.handed ? t("It may also use this tab, as you") : t("It cannot use this tab");
+  $("hand-over").textContent = c.handed ? t("Take back") : t("Hand over this tab");
 }
 
 function renderControls() {
   const send = $("send"), stop = busy();
-  send.textContent = stop ? "Stop" : "Send";
+  send.textContent = stop ? t("Stop") : t("Send");
   send.disabled = !stop && (asking || !input.value.trim());
   for (const b of $("ready").children) b.disabled = !canShare() || busy() || asking;
 }
@@ -503,14 +505,14 @@ function flush() {
   const thinking = state.status === "working" && !state.permission && !(last && last.kind === "agent" && last.text);
   const connecting = state.status === "connecting";
   $("pending").hidden = !thinking && !connecting;
-  const label = connecting ? "Connecting to the agent…" : "Thinking…";
+  const label = connecting ? t("Connecting to the agent…") : t("Thinking…");
   if ($("pending-text").textContent !== label) $("pending-text").textContent = label;
   $("empty").hidden = !loaded || state.entries.length > 0 || busy();
   renderShare();
   renderControl();
   renderControls();
   renderPermission();
-  $("foot").textContent = !loaded ? "" : state.provider ? "Sent to " + state.provider + ". Nothing is sent until you ask." : "Answered on this computer.";
+  $("foot").textContent = !loaded ? "" : state.provider ? t("Sent to {provider}. Nothing is sent until you ask.", { provider: state.provider }) : t("Answered on this computer.");
   follow();
 }
 

@@ -15,6 +15,7 @@
 use super::{assets, cdp, later, State, TabId, WinId};
 use crate::engine::{self, cef_str, READER_SCHEME};
 use cef::*;
+use ferrite_core::i18n::tr;
 use ferrite_core::reader::{render, Article, Prefs};
 use ferrite_core::settings::Theme;
 use serde_json::{json, Value};
@@ -314,7 +315,7 @@ fn show(s: &mut State, tab: TabId, url: &str, article: Option<Article>) {
     }
     let (win, frame) = (t.win, t.main_frame());
     let Some(article) = article else {
-        s.ui_call(win, "toast", &json!("No article found on this page"));
+        s.ui_call(win, "toast", &json!(tr("No article found on this page")));
         return;
     };
     let (Some(frame), Some(token)) = (frame, ferrite_mcp::http::new_token()) else {

@@ -4,6 +4,7 @@ use super::{reader, tabs, window, zoom as zoom_memory, State, TabId, WinId, NEW_
 use crate::engine::{self, cef_str};
 use cef::*;
 pub use ferrite_core::commands::Command;
+use ferrite_core::i18n::tr;
 
 /// Open an internal page, reusing a tab in this window that shows it.
 pub fn open_internal(s: &mut State, win: WinId, url: &str) {
@@ -198,9 +199,9 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
         BookmarkPage => {
             if let Some(added) = toggle_bookmark(s, win) {
                 let msg = if added {
-                    "Bookmark added"
+                    tr("Bookmark added")
                 } else {
-                    "Bookmark removed"
+                    tr("Bookmark removed")
                 };
                 s.ui_call(win, "toast", &serde_json::json!(msg));
             }

@@ -11,6 +11,7 @@
 use super::{api, assets, reader, with_state};
 use crate::engine::{self, cef_str, from_userfree, SendBox, READER_SCHEME, SCHEME};
 use cef::*;
+use ferrite_core::i18n::{language, tr};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -106,13 +107,20 @@ wrap_scheme_handler_factory! {
                 None => Reply {
                     status: 404,
                     mime: "text/plain".into(),
-                    body: b"This reader view is gone. Go back to the page.".to_vec(),
+                    body: reader_gone(),
                     offset: 0,
                 },
             };
             Some(FerriteResource::new(Arc::new(Mutex::new(reply)), None, Some(reader::CSP)))
         }
     }
+}
+
+/// Plain text has no charset of its own here: a mark says it is UTF-8.
+fn reader_gone() -> Vec<u8> {
+    let mark = if language() == "en" { "" } else { "\u{feff}" };
+    let text = tr("This reader view is gone. Go back to the page.");
+    format!("{mark}{text}").into_bytes()
 }
 
 /// Internal pages run only our own scripts.

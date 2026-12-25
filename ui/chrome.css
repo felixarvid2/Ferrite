@@ -273,7 +273,7 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 :root[data-side] .tab.drag-over-left { box-shadow: inset 0 2px 0 var(--accent); }
 :root[data-side] .tab.drag-over-right { box-shadow: inset 0 -2px 0 var(--accent); }
 :root[data-side] #newtab { width: auto; height: 34px; border-radius: 0 var(--r) var(--r) 0; justify-content: flex-start; padding-left: 16px; gap: 10px; margin: 2px 0 0; color: var(--ink-3); }
-:root[data-side] #newtab::after { content: "New tab"; font-size: 13px; }
+:root[data-side] #newtab::after { content: attr(data-label); font-size: 13px; }
 :root[data-side] #newtab:hover { background: var(--pill); color: var(--ink); }
 /* Sleeping tabs use the site's /favicon.ico, which is often dark-on-light
    (e.g. GitHub): give it a small light chip so it stays visible. */

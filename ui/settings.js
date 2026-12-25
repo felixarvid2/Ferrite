@@ -4,7 +4,8 @@ async function load() {
   const r = await api("settings_get");
   settings = r.settings;
   const sel = document.getElementById("engines");
-  sel.replaceChildren(...r.engines.map(e => el("option", { value: e.id, text: e.name })), el("option", { value: "custom", text: "Custom…" }));
+  sel.replaceChildren(...r.engines.map(e => el("option", { value: e.id, text: e.name })), el("option", { value: "custom", text: t("Custom…") }));
+  document.getElementById("language").replaceChildren(el("option", { value: "system", text: t("System default") }), ...r.languages.map(l => el("option", { value: l.id, text: l.name })));
   for (const input of document.querySelectorAll("[data-key]")) {
     const v = settings[input.dataset.key];
     if (input.type === "checkbox") input.checked = !!v; else input.value = String(v);
@@ -20,7 +21,7 @@ async function load() {
   loadMcp();
   loadImport();
   const a = await api("about");
-  document.getElementById("about").textContent = `Ferrite ${a.ferrite} · Chromium ${a.chromium} · CEF ${a.cef}` + (a.sandbox ? "" : " · sandbox disabled");
+  document.getElementById("about").textContent = `Ferrite ${a.ferrite} · Chromium ${a.chromium} · CEF ${a.cef}` + (a.sandbox ? "" : " · " + t("sandbox disabled"));
 }
 function renderColors(r) {
   document.getElementById("color-row").hidden = r.edition === "mcp";
@@ -50,11 +51,11 @@ function renderLanguages(languages) {
 async function loadZoom() {
   const sites = await api("zoom_sites");
   const box = document.getElementById("zoom-sites");
-  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: "Sites with their own zoom" }), el("div", { class: "desc", text: "Cleared together with history." })))] : []),
+  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: t("Sites with their own zoom") }), el("div", { class: "desc", text: t("Cleared together with history.") })))] : []),
     ...sites.map(s => el("div", { class: "row hoverable" },
       el("div", { class: "grow" }, el("div", { class: "title", text: s.host })),
       el("span", { class: "muted", text: s.percent + "%" }),
-      el("button", { class: "icon-btn danger", title: "Use the default zoom", "aria-label": "Remove " + s.host, onclick: async () => {
+      el("button", { class: "icon-btn danger", title: t("Use the default zoom"), "aria-label": t("Remove {name}", { name: s.host }), onclick: async () => {
         await api("zoom_site_remove", { host: s.host });
         loadZoom();
       } }, icon("close")))));
@@ -62,10 +63,10 @@ async function loadZoom() {
 function renderExceptions() {
   const box = document.getElementById("adblock-sites");
   const sites = settings.adblock_exceptions || [];
-  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: "Sites where blocking is off" }), el("div", { class: "desc", text: "Ads and trackers are allowed on these sites and their subdomains." })))] : []),
+  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: t("Sites where blocking is off") }), el("div", { class: "desc", text: t("Ads and trackers are allowed on these sites and their subdomains.") })))] : []),
     ...sites.map(site => el("div", { class: "row hoverable" },
       el("div", { class: "grow" }, el("div", { class: "title", text: site })),
-      el("button", { class: "icon-btn danger", title: "Turn blocking back on", "aria-label": "Remove " + site, onclick: async () => {
+      el("button", { class: "icon-btn danger", title: t("Turn blocking back on"), "aria-label": t("Remove {name}", { name: site }), onclick: async () => {
         settings = await api("settings_set", { patch: { adblock_exceptions: sites.filter(x => x !== site) } });
         renderExceptions();
       } }, icon("close")))));
@@ -73,10 +74,10 @@ function renderExceptions() {
 function renderNeverSave() {
   const box = document.getElementById("pass-never");
   const sites = settings.proton_pass_never_save || [];
-  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: "Never offer to save passwords for" }), el("div", { class: "desc", text: "These sites and their subdomains." })))] : []),
+  box.replaceChildren(...(sites.length ? [el("div", { class: "row" }, el("div", { class: "grow" }, el("div", { text: t("Never offer to save passwords for") }), el("div", { class: "desc", text: t("These sites and their subdomains.") })))] : []),
     ...sites.map(site => el("div", { class: "row hoverable" },
       el("div", { class: "grow" }, el("div", { class: "title", text: site })),
-      el("button", { class: "icon-btn danger", title: "Offer to save again", "aria-label": "Remove " + site, onclick: async () => {
+      el("button", { class: "icon-btn danger", title: t("Offer to save again"), "aria-label": t("Remove {name}", { name: site }), onclick: async () => {
         settings = await api("settings_set", { patch: { proton_pass_never_save: sites.filter(x => x !== site) } });
         renderNeverSave();
       } }, icon("close")))));
@@ -86,27 +87,40 @@ async function loadVaults() {
   let list = [];
   try { list = await api("pass_vaults"); } catch (_) {}
   const current = settings ? settings.proton_pass_vault : "";
-  sel.replaceChildren(el("option", { value: "", text: "First vault" }), ...list.map(v => el("option", { value: v.share_id, text: v.name || v.share_id })));
+  sel.replaceChildren(el("option", { value: "", text: t("First vault") }), ...list.map(v => el("option", { value: v.share_id, text: v.name || v.share_id })));
   if (current && !list.some(v => v.share_id === current)) sel.append(el("option", { value: current, text: current }));
   sel.value = current;
+}
+function permissionName(id) {
+  const names = {
+    camera: t("camera"), camera_pan_tilt_zoom: t("camera pan tilt zoom"), microphone: t("microphone"), screen: t("screen"),
+    geolocation: t("geolocation"), notifications: t("notifications"), clipboard: t("clipboard"), midi_sysex: t("midi sysex"),
+    protected_media: t("protected media"), protocol_handler: t("protocol handler"), storage_access: t("storage access"),
+    window_management: t("window management"), local_fonts: t("local fonts"), multiple_downloads: t("multiple downloads"),
+    keyboard_lock: t("keyboard lock"), pointer_lock: t("pointer lock"), sensors: t("sensors"), file_system: t("file system"),
+    identity_provider: t("identity provider"), idle_detection: t("idle detection"), local_network: t("local network"),
+    loopback_network: t("loopback network"),
+  };
+  return names[id] || id.replace(/_/g, " ");
 }
 async function loadPerms() {
   const perms = await api("permissions_list");
   const box = document.getElementById("perms");
   box.replaceChildren();
-  if (!perms.length) { box.append(el("div", { class: "empty compact" }, el("b", { text: "No site permissions" }), el("div", { text: "No site has been given or refused permissions yet." }))); return; }
+  if (!perms.length) { box.append(el("div", { class: "empty compact" }, el("b", { text: t("No site permissions") }), el("div", { text: t("No site has been given or refused permissions yet.") }))); return; }
   for (const p of perms) box.append(el("div", { class: "row hoverable" },
-    el("div", { class: "grow" }, el("div", { class: "title", text: p.origin }), el("div", { class: "sub", text: p.permission.replace(/_/g, " ") })),
-    el("span", { class: "chip " + (p.decision === "allow" ? "ok" : "bad"), text: p.decision === "allow" ? "Allowed" : "Blocked" }),
-    el("button", { class: "icon-btn danger", title: "Reset", "aria-label": "Reset", onclick: () => api("permission_remove", { origin: p.origin, permission: p.permission }).then(loadPerms) }, icon("close"))));
+    el("div", { class: "grow" }, el("div", { class: "title", text: p.origin }), el("div", { class: "sub", text: permissionName(p.permission) })),
+    el("span", { class: "chip " + (p.decision === "allow" ? "ok" : "bad"), text: p.decision === "allow" ? t("Allowed") : t("Blocked") }),
+    el("button", { class: "icon-btn danger", title: t("Reset"), "aria-label": t("Reset"), onclick: () => api("permission_remove", { origin: p.origin, permission: p.permission }).then(loadPerms) }, icon("close"))));
 }
 let passTimer = 0;
 async function loadPass(refresh) {
   clearTimeout(passTimer);
   let r;
   try { r = await api(refresh ? "pass_refresh" : "pass_status"); } catch (e) { return; }
-  const text = { disabled: "Disabled", not_installed: "pass-cli not found", loading: "Loading logins…",
-    error: "Error: " + r.message, ready: `Ready: ${r.count} login${r.count === 1 ? "" : "s"}` }[r.status] || r.status;
+  const n = r.count;
+  const text = { disabled: t("Disabled"), not_installed: t("pass-cli not found"), loading: t("Loading logins…"),
+    error: t("Error: {message}", { message: r.message }), ready: n === 1 ? t("Ready: {n} login", { n }) : t("Ready: {n} logins", { n }) }[r.status] || r.status;
   const box = document.getElementById("pass-status");
   box.textContent = text;
   box.style.color = r.status === "error" || r.status === "not_installed" ? "var(--danger)" : "";
@@ -118,11 +132,13 @@ async function loadMcp() {
   let r;
   try { r = await api("mcp_status"); } catch (e) { return; }
   const st = document.getElementById("mcp-status");
-  st.textContent = !r.enabled ? "Off" : r.listening ? `On: waiting for an AI client (${r.controlled_tabs} controlled tab${r.controlled_tabs === 1 ? "" : "s"})` : "Error: " + (r.error || "not listening");
+  const n = r.controlled_tabs;
+  st.textContent = !r.enabled ? t("Off") : r.listening ? (n === 1 ? t("On: waiting for an AI client ({n} controlled tab)", { n }) : t("On: waiting for an AI client ({n} controlled tabs)", { n }))
+    : t("Error: {message}", { message: r.error || t("not listening") });
   st.style.color = r.enabled && !r.listening ? "var(--danger)" : "";
   const args = r.profile && r.profile !== "default" ? ["--profile=" + r.profile] : [];
   document.getElementById("mcp-config").textContent = JSON.stringify({ mcpServers: { ferrite: { command: r.command, args } } }, null, 2);
-  document.getElementById("mcp-socket").textContent = "Socket: " + r.socket;
+  document.getElementById("mcp-socket").textContent = t("Socket: {path}", { path: r.socket });
 }
 const fmtNum = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 async function loadImport() {
@@ -130,7 +146,7 @@ async function loadImport() {
   let list;
   try { list = await api("import_sources"); } catch (e) { list = []; }
   if (!list.length) {
-    box.replaceChildren(el("div", { class: "empty compact" }, el("div", { text: "No Chrome, Chromium, Brave, Edge, Vivaldi or Firefox profiles found." })));
+    box.replaceChildren(el("div", { class: "empty compact" }, el("div", { text: t("No Chrome, Chromium, Brave, Edge, Vivaldi or Firefox profiles found.") })));
     return;
   }
   box.replaceChildren(...list.map(src => {
@@ -139,32 +155,36 @@ async function loadImport() {
     bm.checked = src.has_bookmarks; bm.disabled = !src.has_bookmarks;
     hi.checked = src.has_history; hi.disabled = !src.has_history;
     const result = el("div", { class: "desc", role: "status" });
-    const btn = el("button", { class: "btn sm", text: "Import" });
+    const btn = el("button", { class: "btn sm", text: t("Import") });
     btn.onclick = async () => {
-      if (!bm.checked && !hi.checked) { result.textContent = "Choose bookmarks or history."; return; }
+      if (!bm.checked && !hi.checked) { result.textContent = t("Choose bookmarks or history."); return; }
       const all = document.querySelectorAll("#import-sources .btn");
-      all.forEach(b => b.disabled = true); result.textContent = "Importing…";
+      all.forEach(b => b.disabled = true); result.textContent = t("Importing…");
       try {
         await api("import_run", { source: src.id, bookmarks: bm.checked, history: hi.checked });
         result.textContent = await pollImport();
-      } catch (e) { result.textContent = "Import failed: " + e.message; }
+      } catch (e) { result.textContent = t("Import failed: {message}", { message: e.message }); }
       all.forEach(b => b.disabled = false);
     };
     return el("div", { class: "row", "data-source": src.id },
       el("div", { class: "grow" }, el("div", { text: `${src.browser} · ${src.profile_name}` }), result),
-      el("label", {}, bm, "Bookmarks"), el("label", {}, hi, "History"), btn);
+      el("label", {}, bm, t("Bookmarks")), el("label", {}, hi, t("History")), btn);
   }));
+}
+function importedText(c) {
+  const v = { bookmarks: fmtNum(c.bookmarks), history: fmtNum(c.history), skipped: fmtNum(c.skipped) };
+  if (!c.history) return c.skipped ? t("Imported {bookmarks} bookmarks ({skipped} already present, skipped).", v) : t("Imported {bookmarks} bookmarks.", v);
+  if (!c.bookmarks) return c.skipped ? t("Imported {history} history entries ({skipped} already present, skipped).", v) : t("Imported {history} history entries.", v);
+  return c.skipped ? t("Imported {bookmarks} bookmarks and {history} history entries ({skipped} already present, skipped).", v)
+    : t("Imported {bookmarks} bookmarks and {history} history entries.", v);
 }
 async function pollImport() {
   for (;;) {
     const st = await api("import_status");
     if (st.state === "done") {
-      const c = st.counts, parts = [];
-      if (c.bookmarks || !c.history) parts.push(`${fmtNum(c.bookmarks)} bookmarks`);
-      if (c.history) parts.push(`${fmtNum(c.history)} history entries`);
-      return `Imported ${parts.join(" and ")}` + (c.skipped ? ` (${fmtNum(c.skipped)} already present, skipped)` : "") + ".";
+      return importedText(st.counts);
     }
-    if (st.state === "error") return "Import failed: " + st.message;
+    if (st.state === "error") return t("Import failed: {message}", { message: st.message });
     await new Promise(r => setTimeout(r, 400));
   }
 }
@@ -184,6 +204,11 @@ document.getElementById("clearbtn").onclick = async () => {
   const g = id => document.getElementById(id).checked;
   const r = await api("clear_browsing_data", { history: g("c-history"), cookies: g("c-cookies"), cache: g("c-cache"), site_data: g("c-site"), downloads: g("c-downloads") });
   loadZoom();
-  alert("Cleared: " + (r.cleared.join(", ") || "nothing"));
+  // What was cleared, as the API names it.
+  const names = {
+    history: t("history"), cookies: t("cookies"), cache: t("cache"), downloads: t("downloads"), permissions: t("permissions"),
+    "site_data (on next start)": t("site_data (on next start)"), "site_data (private: discarded on close)": t("site_data (private: discarded on close)"),
+  };
+  alert(t("Cleared: {list}", { list: r.cleared.map(c => names[c] || c).join(", ") || t("nothing") }));
 };
 load();

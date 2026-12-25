@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use url::Url;
 
+use crate::i18n::{tf, tr};
+
 /// Elements that are written out. None of them runs, loads or submits
 /// anything, and none changes how the parser reads what follows.
 const KEEP: &[&str] = &[
@@ -377,7 +379,7 @@ pub fn render(article: &Article, url: &str, attrs: &[(&str, String)]) -> String 
     };
     body.write(&article.content, 0);
 
-    let title = clean_line(article.title.as_deref(), 400).unwrap_or_else(|| "Article".into());
+    let title = clean_line(article.title.as_deref(), 400).unwrap_or_else(|| tr("Article").into());
     let mut out = String::from("<!DOCTYPE html>\n<html");
     if let Some(lang) = clean_line(article.lang.as_deref(), 35) {
         attribute(&mut out, "lang", &lang);
@@ -424,9 +426,9 @@ pub fn render(article: &Article, url: &str, attrs: &[(&str, String)]) -> String 
         out.push_str("</p>");
     }
     let minutes = body.words.div_ceil(220).max(1);
-    out.push_str(&format!(
-        "<p class=\"time\">{minutes} min read</p></header><article>"
-    ));
+    out.push_str("<p class=\"time\">");
+    escape(&mut out, &tf("{n} min read", &[("n", &minutes)]));
+    out.push_str("</p></header><article>");
     out.push_str(&body.out);
     out.push_str("</article></main></body></html>\n");
     out

@@ -38,6 +38,7 @@
 use super::{cdp, tabs, window, with_state, State, Tab, TabId, Win, WinId};
 use crate::engine::{from_userfree, post_ui};
 use cef::*;
+use ferrite_core::i18n::{tf, tr};
 use ferrite_mcp::edition::MCP_EDITION;
 use ferrite_mcp::policy::{self, Control, TabFacts};
 use ferrite_mcp::rpc::ToolOutput;
@@ -164,7 +165,7 @@ pub fn may_download(browser_id: i32) -> bool {
     if !controlled_browser(browser_id) {
         super::later(move |s| {
             if let Some(win) = s.win_of_browser(browser_id) {
-                toast(s, win, "No downloads in a tab that an AI opened");
+                toast(s, win, tr("No downloads in a tab that an AI opened"));
             }
         });
     }
@@ -240,23 +241,23 @@ fn live_url(t: &Tab) -> String {
 /// Hand a user tab over to the AI ("Let AI control this tab").
 pub fn grant(s: &mut State, who: Who, tab: TabId) -> Result<(), &'static str> {
     if !who.is_on(s) {
-        return Err("AI control is turned off");
+        return Err(tr("AI control is turned off"));
     }
     let Some(t) = s.tabs.get(&tab) else {
-        return Err("no such tab");
+        return Err(tr("no such tab"));
     };
     let win = t.win;
     if s.windows
         .get(&win)
         .is_none_or(|w| w.private || w.ai.is_some() || w.closing)
     {
-        return Err("this window cannot be handed over");
+        return Err(tr("this window cannot be handed over"));
     }
     if t.closing || !policy::page_allowed(&live_url(t)) {
-        return Err("only web pages can be handed over");
+        return Err(tr("only web pages can be handed over"));
     }
     if t.ai != Control::None && t.ai_who != who {
-        return Err("another AI controls this tab");
+        return Err(tr("another AI controls this tab"));
     }
     if let Some(t) = s.tabs.get_mut(&tab) {
         t.ai = Control::Shared;
@@ -265,7 +266,7 @@ pub fn grant(s: &mut State, who: Who, tab: TabId) -> Result<(), &'static str> {
     }
     sync_tab(s, tab);
     s.mark_dirty(win);
-    toast(s, win, "The AI can now control this tab");
+    toast(s, win, tr("The AI can now control this tab"));
     Ok(())
 }
 
@@ -339,7 +340,7 @@ pub fn revoke(s: &mut State, tab: TabId) {
     // Handed over again, it starts from nothing.
     super::drive::forget_tab(s, tab);
     s.mark_dirty(win);
-    toast(s, win, "AI control stopped");
+    toast(s, win, tr("AI control stopped"));
 }
 
 /// [`revoke`] for every tab `who` has.
@@ -466,18 +467,23 @@ fn start_server(path: &Path) -> Result<(), String> {
     }
     stop_server();
     if path.as_os_str().len() > wire::MAX_SOCKET_PATH {
-        return Err(format!(
-            "the socket path is longer than {} bytes; set FERRITE_MCP_SOCKET to a shorter one",
-            wire::MAX_SOCKET_PATH
+        return Err(tf(
+            "the socket path is longer than {max} bytes; set FERRITE_MCP_SOCKET to a shorter one",
+            &[("max", &wire::MAX_SOCKET_PATH)],
         ));
     }
-    let listener = bind(path).map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
+    let listener = bind(path).map_err(|e| {
+        tf(
+            "cannot listen on {path}: {e}",
+            &[("path", &path.display()), ("e", &e)],
+        )
+    })?;
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     std::thread::Builder::new()
         .name("mcp-accept".into())
         .spawn(move || accept_loop(listener, flag))
-        .map_err(|e| format!("cannot start the MCP thread: {e}"))?;
+        .map_err(|e| tf("cannot start the MCP thread: {e}", &[("e", &e)]))?;
     tracing::info!("MCP: listening on {}", path.display());
     SERVER.with(|h| {
         *h.borrow_mut() = Some(ServerHandle {
@@ -502,13 +508,13 @@ fn bind(path: &Path) -> std::io::Result<UnixListener> {
         if !meta.file_type().is_socket() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
-                "a file that is not a socket is in the way",
+                tr("a file that is not a socket is in the way"),
             ));
         }
         if UnixStream::connect(path).is_ok() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AddrInUse,
-                "another Ferrite is listening there",
+                tr("another Ferrite is listening there"),
             ));
         }
         std::fs::remove_file(path)?;

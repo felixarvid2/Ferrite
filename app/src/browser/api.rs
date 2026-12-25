@@ -9,6 +9,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use cef::*;
 use ferrite_core::color_theme::ColorTheme;
 use ferrite_core::commands::Command;
+use ferrite_core::i18n::{self, tf, tr};
 use ferrite_core::omnibox::{display_url, security_level};
 use ferrite_core::tab_groups::Join;
 use ferrite_mcp::policy::Control;
@@ -662,7 +663,11 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
             "spell_languages": ferrite_core::spell::LANGUAGES
                 .iter()
-                .map(|(code, name)| json!({ "code": code, "name": name }))
+                .map(|(code, _)| json!({ "code": code, "name": ferrite_core::spell::label(code) }))
+                .collect::<Vec<_>>(),
+            "languages": i18n::LANGUAGES
+                .iter()
+                .map(|(id, name)| json!({ "id": id, "name": name }))
                 .collect::<Vec<_>>(),
             "color_themes": ColorTheme::all()
                 .iter()
@@ -736,7 +741,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "import_status" => import::status(),
         "import_run" => {
             if private {
-                bail!("Import is not available in private windows");
+                bail!(tr("Import is not available in private windows"));
             }
             import::run(
                 arg_str(&args, "source")?,
@@ -798,7 +803,8 @@ fn suggestions(s: &State, win: WinId, text: &str) -> Value {
     }
     items.truncate(8);
     let search = s.resolve_input(&format!("?{text}"));
-    items.push(json!({ "kind": "search", "title": format!("Search for “{text}”"), "url": search }));
+    let title = tf("Search for “{text}”", &[("text", &text)]);
+    items.push(json!({ "kind": "search", "title": title, "url": search }));
     json!({ "inline": inline, "items": items })
 }
 

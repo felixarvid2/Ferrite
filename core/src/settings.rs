@@ -6,6 +6,7 @@ use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 
 use crate::color_theme::ColorTheme;
+use crate::i18n::tr;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -204,7 +205,7 @@ impl Settings {
         next.proton_pass_vault = next.proton_pass_vault.trim().to_string();
         if !next.proton_pass_vault.is_empty() && !crate::passcli::valid_id(&next.proton_pass_vault)
         {
-            bail!("invalid vault id");
+            bail!(tr("invalid vault id"));
         }
         *self = next;
         Ok(())

@@ -23,6 +23,17 @@ pub fn init(setting: &str, locale: &str) {
     SWEDISH.store(resolve(setting, locale) == "sv", Ordering::Relaxed);
 }
 
+/// What `LANGUAGE` must be for Chromium to use the language of `setting`,
+/// if it does not do so already by the system's `locale`.
+pub fn chromium_language(setting: &str, locale: &str) -> Option<&'static str> {
+    let base = locale.split(['-', '_', '.', '@']).next().unwrap_or("");
+    match setting {
+        "sv" if !base.eq_ignore_ascii_case("sv") => Some("sv"),
+        "en" if !base.eq_ignore_ascii_case("en") => Some("en_US"),
+        _ => None,
+    }
+}
+
 /// The language the environment asks for, as Chromium reads it: the first of
 /// `LANGUAGE`, unless the locale is missing or `C`.
 pub fn system_language() -> String {
@@ -83,7 +94,8 @@ pub fn tf(text: &'static str, values: &[(&str, &dyn Display)]) -> String {
     fill(tr(text), values)
 }
 
-fn fill(text: &str, values: &[(&str, &dyn Display)]) -> String {
+/// [`tf`] for a text that is translated already, where the key is chosen first.
+pub fn fill(text: &str, values: &[(&str, &dyn Display)]) -> String {
     let mut out = String::with_capacity(text.len() + 16);
     let mut rest = text;
     while let Some((before, after)) = rest.split_once('{') {
@@ -303,6 +315,16 @@ mod tests {
     }
 
     /// Every text has a translation, and every translation a text.
+    #[test]
+    fn chromium_is_told_only_a_language_it_does_not_have() {
+        assert_eq!(chromium_language("sv", "en_US.UTF-8"), Some("sv"));
+        assert_eq!(chromium_language("sv", ""), Some("sv"));
+        assert_eq!(chromium_language("sv", "sv_SE.UTF-8"), None);
+        assert_eq!(chromium_language("en", "sv_SE.UTF-8"), Some("en_US"));
+        assert_eq!(chromium_language("en", "en_GB.UTF-8"), None);
+        assert_eq!(chromium_language("system", "sv_SE.UTF-8"), None);
+    }
+
     #[test]
     fn swedish_is_complete() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

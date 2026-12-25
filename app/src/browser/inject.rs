@@ -31,6 +31,7 @@
 use super::cdp;
 use crate::engine::task::{post_ui_delayed, SendBox};
 use cef::*;
+use ferrite_core::i18n::{language, tr};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -529,6 +530,17 @@ pub fn clear_all(mut browser_of: impl FnMut(i32) -> Option<Browser>) {
 /// Pinch/Ctrl+wheel zoom of fullscreen videos (shared with Android).
 const VIDEO_ZOOM_JS: &str = include_str!("../../../resources/media/video-zoom.js");
 
+/// The script with its two words in the user's language.
+fn video_zoom_js() -> String {
+    if language() == "en" {
+        return VIDEO_ZOOM_JS.to_string();
+    }
+    let word = |s: &str| serde_json::json!(s).to_string();
+    VIDEO_ZOOM_JS
+        .replace("'Original'", &word(tr("Original")))
+        .replace("'Zoomed to fill'", &word(tr("Zoomed to fill")))
+}
+
 /// Register the video zoom script for every new document of this browser
 /// (once, at browser creation; it needs no per-site state). The page the
 /// browser may already be loading gets it too: the script guards against
@@ -538,12 +550,12 @@ pub fn video_zoom(browser: &mut Browser) {
     send(
         browser,
         "Page.addScriptToEvaluateOnNewDocument",
-        serde_json::json!({ "source": VIDEO_ZOOM_JS }),
+        serde_json::json!({ "source": video_zoom_js() }),
     );
     send(
         browser,
         "Runtime.evaluate",
-        serde_json::json!({ "expression": VIDEO_ZOOM_JS }),
+        serde_json::json!({ "expression": video_zoom_js() }),
     );
 }
 

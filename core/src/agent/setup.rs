@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use super::redact::Redactor;
+use crate::i18n::{tf, tr};
 
 const DEFAULT_CONFIG: &str = "/etc/ai/agent.toml";
 const CLIENT_SECRET: &str = "/etc/ai/client/goose-secret";
@@ -89,8 +90,12 @@ impl Setup {
 
     /// An error means that nothing may be sent.
     pub fn redactor(&self) -> Result<Redactor, String> {
-        Redactor::new(&self.redact_keys, &self.redact_patterns)
-            .map_err(|p| format!("[privacy] redact_patterns has a rule that cannot be read: {p}"))
+        Redactor::new(&self.redact_keys, &self.redact_patterns).map_err(|p| {
+            tf(
+                "[privacy] redact_patterns has a rule that cannot be read: {p}",
+                &[("p", &p)],
+            )
+        })
     }
 
     /// Is the file under [privacy] never_read?
@@ -110,7 +115,7 @@ fn section<'a>(config: &'a toml::Table, name: &str) -> Result<Option<&'a toml::T
         .get(name)
         .map(|v| {
             v.as_table()
-                .ok_or_else(|| format!("[{name}] must be a table"))
+                .ok_or_else(|| tf("[{name}] must be a table", &[("name", &name)]))
         })
         .transpose()
 }
@@ -118,9 +123,12 @@ fn section<'a>(config: &'a toml::Table, name: &str) -> Result<Option<&'a toml::T
 fn string<'a>(table: Option<&'a toml::Table>, name: &str, key: &str) -> Result<&'a str, String> {
     match table.and_then(|t| t.get(key)) {
         None => Ok(""),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| format!("[{name}] {key} must be a string")),
+        Some(v) => v.as_str().ok_or_else(|| {
+            tf(
+                "[{name}] {key} must be a string",
+                &[("name", &name), ("key", &key)],
+            )
+        }),
     }
 }
 
@@ -132,7 +140,12 @@ fn list(config: &toml::Table, key: &str) -> Result<Option<Vec<String>>, String> 
         .as_array()
         .and_then(|a| a.iter().map(|s| s.as_str().map(str::to_string)).collect())
         .map(Some)
-        .ok_or_else(|| format!("[privacy] {key} must be a list of strings"))
+        .ok_or_else(|| {
+            tf(
+                "[privacy] {key} must be a list of strings",
+                &[("key", &key)],
+            )
+        })
 }
 
 fn url(config: &toml::Table) -> Result<String, String> {
@@ -142,14 +155,14 @@ fn url(config: &toml::Table) -> Result<String, String> {
         host => host,
     };
     if host.contains(|c: char| c.is_whitespace() || c.is_control() || "/\\@?#".contains(c)) {
-        return Err("[goose] host must be a host name or an IP address".into());
+        return Err(tr("[goose] host must be a host name or an IP address").into());
     }
     let port = match goose.and_then(|g| g.get("port")) {
         None => 3284,
         Some(v) => v
             .as_integer()
             .filter(|p| (1..=65535).contains(p))
-            .ok_or("[goose] port must be a number 1-65535")?,
+            .ok_or_else(|| tr("[goose] port must be a number 1-65535"))?,
     };
     // An IPv6 address goes in brackets in a URL.
     Ok(if host.contains(':') && !host.starts_with('[') {
@@ -208,7 +221,12 @@ fn is_loopback(host_port: &str) -> bool {
 /// character, and everything below a match is matched too. A `[...]` class
 /// matches any one character, which can only hide more.
 fn path_rule(pattern: &str, home: Option<&Path>) -> Result<Regex, String> {
-    let unusable = || format!("[privacy] never_read has a path that cannot be used: {pattern}");
+    let unusable = || {
+        tf(
+            "[privacy] never_read has a path that cannot be used: {pattern}",
+            &[("pattern", &pattern)],
+        )
+    };
     let full = match pattern.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             let home = home.and_then(Path::to_str).ok_or_else(unusable)?;
@@ -244,18 +262,22 @@ pub fn secret() -> Result<String, String> {
         }
     }
     let text = fs::read_to_string(CLIENT_SECRET).map_err(|e| match e.kind() {
-        ErrorKind::PermissionDenied => "You are not in the group ai-users. Run: sudo usermod -aG \
-             ai-users $USER, then log out and in again."
-            .to_string(),
-        ErrorKind::NotFound => format!(
-            "The agent is not installed: {CLIENT_SECRET} is missing. Run system/install-agent.sh \
-             as root."
+        ErrorKind::PermissionDenied => {
+            tr("You are not in the group ai-users. Run: sudo usermod -aG \
+             ai-users $USER, then log out and in again.")
+            .to_string()
+        }
+        ErrorKind::NotFound => tf(
+            "The agent is not installed: {file} is missing. Run system/install-agent.sh \
+             as root.",
+            &[("file", &CLIENT_SECRET)],
         ),
         _ => format!("{CLIENT_SECRET}: {e}"),
     })?;
     match text.trim() {
-        "" => Err(format!(
-            "{CLIENT_SECRET} is empty. Run system/install-agent.sh again as root."
+        "" => Err(tf(
+            "{file} is empty. Run system/install-agent.sh again as root.",
+            &[("file", &CLIENT_SECRET)],
         )),
         s => Ok(s.to_string()),
     }

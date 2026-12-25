@@ -48,8 +48,10 @@ use ferrite_core::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 pub type WinId = u32;
 pub type TabId = u32;
@@ -323,6 +325,24 @@ pub fn later(f: impl FnOnce(&mut State) + 'static) {
 /// Called in `main` before CEF initialises.
 pub fn preload(paths: ProfilePaths, settings: Settings, launch: LaunchOptions) {
     PRELOAD.with(|p| *p.borrow_mut() = Some((paths, settings, launch)));
+}
+
+/// `LANGUAGE` as Ferrite was started with it, if [`set_language`] changed it.
+static STARTED_WITH: OnceLock<Option<OsString>> = OnceLock::new();
+
+/// Make Chromium use `language`. Only from `main`, before any thread starts.
+pub fn set_language(language: &str) {
+    let _ = STARTED_WITH.set(std::env::var_os("LANGUAGE"));
+    std::env::set_var("LANGUAGE", language);
+}
+
+/// Other programs that Ferrite starts get the user's own `LANGUAGE` back.
+pub fn restore_language(command: &mut std::process::Command) {
+    match STARTED_WITH.get() {
+        Some(Some(language)) => command.env("LANGUAGE", language),
+        Some(None) => command.env_remove("LANGUAGE"),
+        None => command,
+    };
 }
 
 /// Chromium switches derived from settings, applied to the browser process.

@@ -2,6 +2,8 @@
 //! Hunspell dictionaries that it downloads itself; Google's online spelling
 //! service is never used.
 
+use crate::i18n::tr;
+
 /// Language codes with a Chromium dictionary, and their names.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("sv-SE", "Swedish"),
@@ -24,6 +26,32 @@ pub const LANGUAGES: &[(&str, &str)] = &[
     ("ru-RU", "Russian"),
     ("uk-UA", "Ukrainian"),
 ];
+
+/// The name of a language of [`LANGUAGES`] as shown to the user.
+pub fn label(code: &str) -> &'static str {
+    match code {
+        "sv-SE" => tr("Swedish"),
+        "en-US" => tr("English (United States)"),
+        "en-GB" => tr("English (United Kingdom)"),
+        "ca-ES" => tr("Catalan"),
+        "cs-CZ" => tr("Czech"),
+        "da-DK" => tr("Danish"),
+        "de-DE" => tr("German"),
+        "es-ES" => tr("Spanish"),
+        "et-EE" => tr("Estonian"),
+        "fr-FR" => tr("French"),
+        "hu-HU" => tr("Hungarian"),
+        "it-IT" => tr("Italian"),
+        "nb-NO" => tr("Norwegian (Bokmål)"),
+        "nl-NL" => tr("Dutch"),
+        "pl-PL" => tr("Polish"),
+        "pt-BR" => tr("Portuguese (Brazil)"),
+        "pt-PT" => tr("Portuguese (Portugal)"),
+        "ru-RU" => tr("Russian"),
+        "uk-UA" => tr("Ukrainian"),
+        _ => "",
+    }
+}
 
 /// Known codes only, without repeats, in the order given.
 pub fn normalize(list: &[String]) -> Vec<String> {
@@ -78,6 +106,13 @@ mod tests {
         assert_eq!(default_languages("en_GB.UTF-8"), ["en-GB"]);
         assert_eq!(default_languages("C"), ["en-US"]);
         assert_eq!(default_languages(""), ["en-US"]);
+    }
+
+    #[test]
+    fn every_language_has_a_label() {
+        for (code, name) in LANGUAGES {
+            assert_eq!(label(code), *name);
+        }
     }
 
     #[test]

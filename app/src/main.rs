@@ -163,7 +163,14 @@ fn main() {
     }
     clear_site_data_if_requested(&paths);
     let settings = Settings::load(&paths.settings);
-    ferrite_core::i18n::init(&settings.language, &ferrite_core::i18n::system_language());
+    let system = ferrite_core::i18n::system_language();
+    ferrite_core::i18n::init(&settings.language, &system);
+    // Chromium's own texts, `navigator.languages` and `Accept-Language`: on
+    // Linux CEF takes them from the environment only (`Settings::locale` and
+    // `--lang` do nothing). No thread has been started yet.
+    if let Some(language) = ferrite_core::i18n::chromium_language(&settings.language, &system) {
+        browser::set_language(language);
+    }
     let _ = engine::app::BROWSER_SWITCHES.set(browser::chromium_switches(&settings));
 
     let exe_dir = std::env::current_exe()

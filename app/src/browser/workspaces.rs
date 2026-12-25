@@ -5,6 +5,7 @@
 use super::{scheme, tabs, theme, Parked, State, TabId, WinId, NEW_TAB_URL};
 use anyhow::{bail, Result};
 use cef::*;
+use ferrite_core::i18n::{tf, tr};
 use ferrite_core::workspaces::{data_dir, DEFAULT_ID};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -204,7 +205,7 @@ pub fn save_from_ui(
     own_logins: bool,
 ) -> Result<u32> {
     if !here(s, win) {
-        bail!("workspaces are not available in this window");
+        bail!(tr("workspaces are not available in this window"));
     }
     let id = match id {
         Some(id) => {
@@ -299,7 +300,7 @@ pub fn move_tab(s: &mut State, tab: TabId, to: u32) {
     let Some(t) = s.tabs.get(&tab) else { return };
     let (win, from, url, title, pinned) =
         (t.win, t.workspace, t.url.clone(), t.title.clone(), t.pinned);
-    let Some(name) = s.workspaces.get(to).map(|w| w.name.clone()) else {
+    let Some(name) = s.workspaces.get(to).map(|w| w.display_name().to_string()) else {
         return;
     };
     if from == to || !here(s, win) || t.closing {
@@ -331,9 +332,12 @@ pub fn move_tab(s: &mut State, tab: TabId, to: u32) {
         remember(s, win, to, tab, was_active);
     }
     let note = if reload {
-        format!("Moved to {name}: the page is loaded again, with that workspace's logins")
+        tf(
+            "Moved to {name}: the page is loaded again, with that workspace's logins",
+            &[("name", &name)],
+        )
     } else {
-        format!("Moved to {name}")
+        tf("Moved to {name}", &[("name", &name)])
     };
     s.ui_call(win, "toast", &serde_json::json!(note));
     s.mark_dirty(win);

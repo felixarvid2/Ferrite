@@ -17,6 +17,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, HandshakeError, Message, WebSocket};
 
 use super::acp::{Browser, Command, Event, Step, Talk};
+use crate::i18n::{tf, tr};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// How long a read waits for the rest of a frame before poll takes over.
@@ -69,8 +70,9 @@ impl Link {
         let wake = match started {
             Ok(wake) => Some(wake),
             Err(e) => {
-                out(Event::Lost(format!(
-                    "Could not start the connection to the agent: {e}"
+                out(Event::Lost(tf(
+                    "Could not start the connection to the agent: {e}",
+                    &[("e", &e)],
                 )));
                 None
             }
@@ -144,7 +146,7 @@ fn run(
                 Ok(Message::Ping(_)) => socket.flush().map_err(lost)?,
                 Ok(Message::Close(_)) => {
                     let _ = socket.flush();
-                    return Err("goose closed the connection".into());
+                    return Err(tr("goose closed the connection").into());
                 }
                 Ok(_) => {}
                 Err(WsError::Io(e))
@@ -155,14 +157,14 @@ fn run(
                 Err(e) => return Err(lost(e)),
             }
         }
-        wait(fds).map_err(|e| format!("The connection to goose was lost: {e}"))?;
+        wait(fds).map_err(|e| tf("The connection to goose was lost: {e}", &[("e", &e)]))?;
         let mut bytes = [0; 64];
         while matches!(woken.read(&mut bytes), Ok(n) if n > 0) {}
     }
 }
 
 fn lost(e: WsError) -> String {
-    format!("The connection to goose was lost: {e}")
+    tf("The connection to goose was lost: {e}", &[("e", &e)])
 }
 
 fn send(socket: &mut WebSocket<TcpStream>, message: &Value) -> Result<(), String> {
@@ -205,11 +207,15 @@ fn wait(fds: [RawFd; 2]) -> std::io::Result<()> {
 
 /// TCP connect and WebSocket handshake.
 fn open(url: &str, secret: &str) -> Result<WebSocket<TcpStream>, String> {
-    let unreachable =
-        || format!("The agent does not answer at {url}. Is ai-goose.service running?");
+    let unreachable = || {
+        tf(
+            "The agent does not answer at {url}. Is ai-goose.service running?",
+            &[("url", &url)],
+        )
+    };
     let mut request = url.into_client_request().map_err(|_| unreachable())?;
     let secret = HeaderValue::from_str(secret)
-        .map_err(|_| "The agent's secret is not a valid header value.")?;
+        .map_err(|_| tr("The agent's secret is not a valid header value."))?;
     request.headers_mut().insert("X-Secret-Key", secret);
     let host = request.uri().host().ok_or_else(unreachable)?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
@@ -231,7 +237,8 @@ fn open(url: &str, secret: &str) -> Result<WebSocket<TcpStream>, String> {
         .max_frame_size(Some(MAX_MESSAGE));
     let (socket, _) = client_with_config(request, stream, Some(config)).map_err(|e| match e {
         HandshakeError::Failure(WsError::Http(r)) if r.status().as_u16() == 401 => {
-            "goose refused the secret (401). Run system/install-agent.sh again as root.".to_string()
+            tr("goose refused the secret (401). Run system/install-agent.sh again as root.")
+                .to_string()
         }
         _ => unreachable(),
     })?;

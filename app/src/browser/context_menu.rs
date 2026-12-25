@@ -7,6 +7,7 @@ use crate::engine::read_string_list;
 use crate::engine::{cef_str, from_userfree};
 use cef::*;
 use ferrite_core::extension_ui::Click;
+use ferrite_core::i18n::{tf, tr};
 use std::cell::RefCell;
 
 const FIRST: i32 = 26500; // MENU_ID_USER_FIRST
@@ -137,13 +138,13 @@ fn spelling(params: &ContextMenuParams, model: &mut MenuModel, may_add: bool) {
         model.insert_item_at(
             at,
             NO_SUGGESTIONS,
-            Some(&cef_str("No spelling suggestions")),
+            Some(&cef_str(tr("No spelling suggestions"))),
         );
         model.set_enabled(NO_SUGGESTIONS, 0);
         at += 1;
     }
     if may_add {
-        model.insert_item_at(at, ADD_WORD, Some(&cef_str("Add to dictionary")));
+        model.insert_item_at(at, ADD_WORD, Some(&cef_str(tr("Add to dictionary"))));
         at += 1;
     }
     model.insert_separator_at(at);
@@ -233,21 +234,21 @@ wrap_context_menu_handler! {
                 index += 1;
             };
             if is_web_url(&link) {
-                insert(OPEN_LINK_TAB, "Open link in new tab");
-                insert(OPEN_LINK_WINDOW, "Open link in new window");
-                insert(OPEN_LINK_PRIVATE, "Open link in private window");
-                insert(SAVE_LINK, "Save link as…");
-                insert(COPY_LINK, "Copy link address");
+                insert(OPEN_LINK_TAB, tr("Open link in new tab"));
+                insert(OPEN_LINK_WINDOW, tr("Open link in new window"));
+                insert(OPEN_LINK_PRIVATE, tr("Open link in private window"));
+                insert(SAVE_LINK, tr("Save link as…"));
+                insert(COPY_LINK, tr("Copy link address"));
             }
             if is_image && is_web_url(&from_userfree(&params.source_url())) {
-                insert(OPEN_IMAGE_TAB, "Open image in new tab");
-                insert(SAVE_IMAGE, "Save image as…");
-                insert(COPY_IMAGE_URL, "Copy image address");
+                insert(OPEN_IMAGE_TAB, tr("Open image in new tab"));
+                insert(SAVE_IMAGE, tr("Save image as…"));
+                insert(COPY_IMAGE_URL, tr("Copy image address"));
             }
             if !selection.trim().is_empty() && params.is_editable() == 0 {
-                insert(SEARCH_SELECTION, &format!("Search the web for “{}”", short(&selection)));
+                insert(SEARCH_SELECTION, &tf("Search the web for “{text}”", &[("text", &short(&selection))]));
                 if with_state(|s| agent::offered_to(s, browser_id)).unwrap_or(false) {
-                    insert(ASK_AGENT, &format!("Ask the agent about “{}”", short(&selection)));
+                    insert(ASK_AGENT, &tf("Ask the agent about “{text}”", &[("text", &short(&selection))]));
                 }
             }
             if index > 0 && model.count() > index {
@@ -257,7 +258,7 @@ wrap_context_menu_handler! {
             // Removed entries can leave CEF's own separators behind.
             tidy_separators(model);
             model.add_separator();
-            model.add_item(INSPECT, Some(&cef_str("Inspect")));
+            model.add_item(INSPECT, Some(&cef_str(tr("Inspect"))));
         }
 
         fn on_context_menu_command(

@@ -39,6 +39,13 @@ function reportHeight() {
 new ResizeObserver(reportHeight).observe(document.body);
 
 // ---------------------------------------------------------------- render
+const NEW_TAB = t("New Tab");
+// A translated sentence with elements in the places of its {names}.
+const rich = (text, parts) => text.split(/(\{\w+\})/).map(p => parts[/^\{(\w+)\}$/.exec(p)?.[1]] ?? p);
+const COLOR_NAMES = { grey: t("Grey"), blue: t("Blue"), green: t("Green"), amber: t("Amber"), red: t("Red"), pink: t("Pink"), purple: t("Purple"), teal: t("Teal") };
+// The first workspace's name is stored in English until the user changes it.
+const wsName = w => w.id === 1 && w.name === "Default" ? t("Default") : w.name;
+$("newtab").dataset.label = t("New tab");
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 // Sites without a favicon get a coloured letter, stable per host.
@@ -91,7 +98,7 @@ function renderTabs() {
     if (group) node.dataset.c = group.color; else delete node.dataset.c;
     node.hidden = !!(group && group.collapsed);
     let host = ""; try { host = new URL(t.url).hostname.replace(/^www\./, ""); } catch (_) {}
-    const title = t.title || (t.url === "ferrite://newtab/" ? "New Tab" : host || t.url) || "New Tab";
+    const title = t.title || (t.url === "ferrite://newtab/" ? NEW_TAB : host || t.url) || NEW_TAB;
     node.title = title;
     node.querySelector(".tab-title").textContent = title;
     const icon = node.querySelector(".tab-icon");
@@ -142,7 +149,10 @@ function paintHeader(n, g) {
   n.classList.toggle("collapsed", g.collapsed);
   n.classList.toggle("unnamed", !g.name);
   n.setAttribute("aria-expanded", String(!g.collapsed));
-  n.title = `${g.name || "Unnamed group"}: ${count} tab${count === 1 ? "" : "s"}. Click to ${g.collapsed ? "expand" : "collapse"}, right-click for more.`;
+  const v = { name: g.name || t("Unnamed group"), n: count };
+  n.title = g.collapsed
+    ? (count === 1 ? t("{name}: {n} tab. Click to expand, right-click for more.", v) : t("{name}: {n} tabs. Click to expand, right-click for more.", v))
+    : (count === 1 ? t("{name}: {n} tab. Click to collapse, right-click for more.", v) : t("{name}: {n} tabs. Click to collapse, right-click for more.", v));
   n.querySelector(".group-name").textContent = g.name;
   n.querySelector(".group-count").textContent = g.collapsed ? count : "";
 }
@@ -162,10 +172,10 @@ function makeTab(id) {
   n.dataset.id = id;
   n.setAttribute("role", "tab");
   n.draggable = true;
-  n.append(el("span", "tab-icon"), el("span", "tab-title"), Object.assign(el("span", "tab-media", "●"), { title: "Using camera or microphone" }),
-    Object.assign(el("span", "tab-ai", "AI"), { title: "Controlled by an AI client", hidden: true }));
+  n.append(el("span", "tab-icon"), el("span", "tab-title"), Object.assign(el("span", "tab-media", "●"), { title: t("Using camera or microphone") }),
+    Object.assign(el("span", "tab-ai", t("AI")), { title: t("Controlled by an AI client"), hidden: true }));
   const close = el("button", "tab-close");
-  close.title = "Close tab (Ctrl+W)";
+  close.title = t("Close tab (Ctrl+W)");
   close.innerHTML = '<svg viewBox="0 0 16 16"><path d="m3 3 10 10M13 3 3 13"/></svg>';
   close.addEventListener("click", e => { e.stopPropagation(); api("close_tab", { tab: id }); });
   n.append(close, el("span", "tab-group"));
@@ -208,9 +218,9 @@ function renderWorkspace() {
   if (!shown) { delete document.documentElement.dataset.ws; return; }
   document.documentElement.dataset.ws = current.color;
   button.dataset.c = current.color;
-  button.querySelector(".dot").textContent = Array.from(current.name)[0] || "";
-  button.querySelector(".name").textContent = current.name;
-  button.title = `Workspace: ${current.name}${current.own_logins ? " (own logins)" : ""}`;
+  button.querySelector(".dot").textContent = Array.from(wsName(current))[0] || "";
+  button.querySelector(".name").textContent = wsName(current);
+  button.title = current.own_logins ? t("Workspace: {name} (own logins)", { name: wsName(current) }) : t("Workspace: {name}", { name: wsName(current) });
 }
 
 let confirmShown = null;
@@ -223,7 +233,7 @@ function renderConfirm() {
   $("confirm-title").textContent = c.title;
   $("confirm-message").textContent = c.message;
   const pages = c.pages.slice(0, 4).map(p => el("li", null, p));
-  if (c.pages.length > 4) pages.push(el("li", null, `and ${c.pages.length - 4} more`));
+  if (c.pages.length > 4) pages.push(el("li", null, t("and {n} more", { n: c.pages.length - 4 })));
   $("confirm-pages").replaceChildren(...pages);
   $("confirm-ok").textContent = c.accept;
   // Cancel has the keys: Enter or Escape lose nothing.
@@ -242,20 +252,20 @@ function openEditor(kind, id) {
   const item = kind === "group" ? (state.groups || []).find(g => g.id === id) : ws && ws.list.find(w => w.id === id);
   if (!ws || (id != null && !item)) return;
   editing_ = { kind, id };
-  $("edit-title").textContent = kind === "group" ? "Tab group" : item ? "Edit workspace" : "New workspace";
+  $("edit-title").textContent = kind === "group" ? t("Tab group") : item ? t("Edit workspace") : t("New workspace");
   $("edit-name").value = item ? item.name : "";
-  $("edit-name").placeholder = kind === "group" ? "Name (optional)" : "Name, such as Work";
+  $("edit-name").placeholder = kind === "group" ? t("Name (optional)") : t("Name, such as Work");
   $("edit-own").hidden = kind === "group";
   $("edit-own-box").checked = !!(item && item.own_logins);
   $("edit-own-box").disabled = !!item;
   $("edit-error").textContent = "";
-  $("edit-save").textContent = item ? "Save" : "Create";
+  $("edit-save").textContent = item ? t("Save") : t("Create");
   const color = item ? item.color : ws.colors[1 + ws.list.length % (ws.colors.length - 1)];
   $("edit-colors").replaceChildren(...ws.colors.map(c => {
     const b = el("button", "color-dot");
     b.type = "button";
     b.dataset.c = c;
-    b.title = c[0].toUpperCase() + c.slice(1);
+    b.title = COLOR_NAMES[c] || c;
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", String(c === color));
     b.onclick = () => {
@@ -294,20 +304,20 @@ function renderNav() {
   $("back").disabled = !nav.can_back;
   $("forward").disabled = !nav.can_forward;
   $("reload").classList.toggle("loading", !!nav.loading);
-  $("reload").title = nav.loading ? "Stop (Esc)" : "Reload (Ctrl+R)";
+  $("reload").title = nav.loading ? t("Stop (Esc)") : t("Reload (Ctrl+R)");
   if (!editing) { $("address").value = nav.display_url || ""; paintAddressView(nav.display_url || ""); }
   const sec = $("security");
   if (!nav.display_url) nav = Object.assign({}, nav, { security: "" }); // New Tab page: no chip
   sec.className = nav.security || "";
-  sec.innerHTML = { secure: LOCK, insecure: WARN + "Not secure", error: WARN + "Not private", internal: "", local: INFO + "File", reader: INFO + "Reader" }[nav.security] || "";
-  sec.title = { secure: "Connection is secure (HTTPS)", insecure: "This connection is not encrypted", error: "The certificate of this site is not valid", local: "Local file", reader: "A simplified copy of the page, made by Ferrite" }[nav.security] || "";
+  sec.innerHTML = { secure: LOCK, insecure: WARN + t("Not secure"), error: WARN + t("Not private"), internal: "", local: INFO + t("File"), reader: INFO + t("Reader") }[nav.security] || "";
+  sec.title = { secure: t("Connection is secure (HTTPS)"), insecure: t("This connection is not encrypted"), error: t("The certificate of this site is not valid"), local: t("Local file"), reader: t("A simplified copy of the page, made by Ferrite") }[nav.security] || "";
   const zoom = $("zoom");
   zoom.hidden = !nav.zoom || nav.zoom === nav.zoom_default;
   zoom.textContent = (nav.zoom || 100) + "%";
   const reader = $("reader");
   reader.hidden = !(nav.readerable || nav.reader);
   reader.classList.toggle("on", !!nav.reader);
-  reader.title = nav.reader ? "Close reader view (Esc)" : "Reader view (F9)";
+  reader.title = nav.reader ? t("Close reader view (Esc)") : t("Reader view (F9)");
   reader.setAttribute("aria-pressed", String(!!nav.reader));
   const prefs = state.reader_prefs;
   $("readerbar").hidden = !prefs;
@@ -325,7 +335,8 @@ function renderNav() {
   const badge = $("shield-badge");
   badge.hidden = !bl.enabled || !(bl.count > 0);
   badge.textContent = bl.count > 99 ? "99+" : String(bl.count || "");
-  shield.title = !bl.enabled ? `Ad blocking is off on ${bl.site || "this site"}` : bl.count ? `${bl.count} blocked on ${bl.site}` : "Ad blocking is on";
+  shield.title = !bl.enabled ? (bl.site ? t("Ad blocking is off on {site}", { site: bl.site }) : t("Ad blocking is off on this site"))
+    : bl.count ? t("{n} blocked on {site}", { n: bl.count, site: bl.site }) : t("Ad blocking is on");
   $("pass").hidden = !state.passwords;
   $("star").hidden = state.private || !nav.url || nav.url.startsWith("ferrite:");
   const p = $("progress");
@@ -336,7 +347,7 @@ function renderNav() {
   $("findbar").hidden = !find.open;
   if (find.open) {
     if (document.activeElement !== $("find-input") && $("find-input").value !== find.text) $("find-input").value = find.text || "";
-    $("find-count").textContent = find.text ? (find.count ? `${find.active} of ${find.count}` : "No results") : "";
+    $("find-count").textContent = find.text ? (find.count ? t("{active} of {count}", { active: find.active, count: find.count }) : t("No results")) : "";
     $("find-count").classList.toggle("none", !!find.text && !find.count);
   }
   $("crashbar").hidden = !nav.crashed;
@@ -387,22 +398,22 @@ function renderBookmarks() {
 function renderPrompts() {
   const box = $("prompts");
   box.replaceChildren();
-  const names = { camera: "use your camera", microphone: "use your microphone", screen: "share your screen", geolocation: "know your location",
-    notifications: "show notifications", clipboard: "read the clipboard", midi_sysex: "control MIDI devices", protected_media: "play protected content (DRM)",
-    storage_access: "use cookies across sites", window_management: "manage windows on your screens", local_fonts: "use your local fonts",
-    multiple_downloads: "download multiple files", keyboard_lock: "capture your keyboard", pointer_lock: "lock your mouse pointer", sensors: "use motion sensors" };
+  const names = { camera: t("use your camera"), microphone: t("use your microphone"), screen: t("share your screen"), geolocation: t("know your location"),
+    notifications: t("show notifications"), clipboard: t("read the clipboard"), midi_sysex: t("control MIDI devices"), protected_media: t("play protected content (DRM)"),
+    storage_access: t("use cookies across sites"), window_management: t("manage windows on your screens"), local_fonts: t("use your local fonts"),
+    multiple_downloads: t("download multiple files"), keyboard_lock: t("capture your keyboard"), pointer_lock: t("lock your mouse pointer"), sensors: t("use motion sensors") };
   for (const p of state.prompts || []) {
     const row = el("div", "prompt");
     let host = p.origin; try { host = new URL(p.origin).host; } catch (_) {}
     const what = p.permissions.map(x => names[x] || x.replace(/_/g, " ")).join(", ");
     const text = el("div", "grow what");
     const icon = el("span"); icon.innerHTML = '<svg viewBox="0 0 16 16"><path d="M8 1.8 13 4v4c0 3-2.2 5.3-5 6.2C5.2 13.3 3 11 3 8V4z"/></svg>';
-    const words = el("span"); words.append(el("b", null, host), " wants to " + what);
+    const words = el("span"); words.append(...rich(t("{host} wants to {what}"), { host: el("b", null, host), what }));
     text.append(icon, words);
     const remember = Object.assign(document.createElement("input"), { type: "checkbox", checked: true });
-    const label = el("label"); label.append(remember, "Remember");
-    const allow = el("button", "pbtn primary", "Allow");
-    const block = el("button", "pbtn", "Block");
+    const label = el("label"); label.append(remember, t("Remember"));
+    const allow = el("button", "pbtn primary", t("Allow"));
+    const block = el("button", "pbtn", t("Block"));
     allow.onclick = () => api("permission", { id: p.id, allow: true, remember: remember.checked });
     block.onclick = () => api("permission", { id: p.id, allow: false, remember: remember.checked });
     row.append(text, label, block, allow);
@@ -424,15 +435,15 @@ function renderPrompts() {
     };
     let buttons;
     if (ps.kind === "update") {
-      words.append("Update password for ", el("b", null, ps.username), " on ", el("b", null, ps.site), " in Proton Pass?");
-      buttons = [btn("Not now", "dismiss"), btn("Update", "update", true)];
+      words.append(...rich(t("Update password for {username} on {site} in Proton Pass?"), { username: el("b", null, ps.username), site: el("b", null, ps.site) }));
+      buttons = [btn(t("Not now"), "dismiss"), btn(t("Update"), "update", true)];
     } else if (ps.kind === "blocked") {
-      words.append("This login has data Ferrite can't copy (a note, attachments or passkeys). Update it in the Proton Pass app.");
-      buttons = [btn("OK", "dismiss", true)];
+      words.append(t("This login has data Ferrite can't copy (a note, attachments or passkeys). Update it in the Proton Pass app."));
+      buttons = [btn(t("OK"), "dismiss", true)];
     } else {
-      words.append("Save password for ", el("b", null, ps.site), " to Proton Pass?");
+      words.append(...rich(t("Save password for {site} to Proton Pass?"), { site: el("b", null, ps.site) }));
       if (ps.username) words.append(" ", el("span", "muted", "(" + ps.username + ")"));
-      buttons = [btn("Never for this site", "never"), btn("Not now", "dismiss"), btn("Save", "save", true)];
+      buttons = [btn(t("Never for this site"), "never"), btn(t("Not now"), "dismiss"), btn(t("Save"), "save", true)];
     }
     text.append(icon, words);
     row.append(text, ...buttons);
@@ -461,11 +472,11 @@ window.ferrite = {
     $("aibar").hidden = !aiTab;
     $("aibar").dataset.tab = aiTab ? aiTab.id : "";
     $("wordmark").firstChild.nodeValue = s.edition === "mcp" ? "Ferrite-mcp" : "Ferrite";
-    $("ai-text").textContent = aiTab && aiTab.ai === "own" ? "AI is controlling this tab (opened by the AI in this isolated window)" : s.edition === "mcp" ? "Ferrite-mcp: AI-controlled tab" : "AI is controlling this tab";
+    $("ai-text").textContent = aiTab && aiTab.ai === "own" ? t("AI is controlling this tab (opened by the AI in this isolated window)") : s.edition === "mcp" ? t("Ferrite-mcp: AI-controlled tab") : t("AI is controlling this tab");
     $("winctl").hidden = !s.frameless;
     if (s.frameless && !SIDE) document.documentElement.dataset.frameless = ""; else delete document.documentElement.dataset.frameless;
     if (s.vertical_tabs && !SIDE) document.documentElement.dataset.vtabs = ""; else delete document.documentElement.dataset.vtabs;
-    $("win-max").title = s.maximized ? "Restore" : "Maximize";
+    $("win-max").title = s.maximized ? t("Restore") : t("Maximize");
     if (s.private) document.documentElement.dataset.private = ""; else delete document.documentElement.dataset.private;
     // A form of another workspace or a group that is gone has nothing to save.
     if (editing_ && editing_.id != null && editing_.kind === "group" && !(s.groups || []).some(g => g.id === editing_.id)) closeEditor();
@@ -503,7 +514,7 @@ $("back").onclick = () => cmd("back");
 $("forward").onclick = () => cmd("forward");
 $("reload").onclick = e => cmd(state && state.nav && state.nav.loading ? "stop" : (e.shiftKey ? "hard_reload" : "reload"));
 $("home").onclick = () => cmd("home");
-$("star").onclick = () => api("toggle_bookmark").then(added => added != null && ferrite.toast(added ? "Bookmark added" : "Bookmark removed"));
+$("star").onclick = () => api("toggle_bookmark").then(added => added != null && ferrite.toast(added ? t("Bookmark added") : t("Bookmark removed")));
 $("shield").onclick = () => { const r = $("shield").getBoundingClientRect(); api("blocking_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("pass").onclick = () => { const r = $("pass").getBoundingClientRect(); api("password_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 // The buttons of Chrome extensions. Everything in them comes from extensions.
