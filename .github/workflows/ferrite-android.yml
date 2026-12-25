@@ -11,12 +11,16 @@ on:
       - "android/**"
       - "resources/adblock/**"
       - "resources/media/**"
+      - "sync/**"
+      - "Cargo.toml"
       - ".github/workflows/ferrite-android.yml"
   pull_request:
     paths:
       - "android/**"
       - "resources/adblock/**"
       - "resources/media/**"
+      - "sync/**"
+      - "Cargo.toml"
       - ".github/workflows/ferrite-android.yml"
   workflow_dispatch:
     inputs:
@@ -105,6 +109,10 @@ jobs:
             -o ../app/src/main/jniLibs build --release
           ls -l ../app/src/main/jniLibs/*/
 
+      - name: Build the sync test peer for the emulator test
+        working-directory: android/rust
+        run: cargo build --release --example sync_peer
+
       - id: meta
         run: echo "version=$(sed -n 's/^ferriteVersion=//p' gradle.properties)" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +194,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android
-          script: ./gradlew --no-daemon connectedDebugAndroidTest
+          script: ./ci/emulator-test.sh
 
       - name: Test reports
         if: always()

@@ -14,6 +14,12 @@
             app:title="Homepage"
             app:useSimpleSummaryProvider="true" />
     </PreferenceCategory>
+    <PreferenceCategory app:title="@string/sync_title">
+        <Preference
+            app:key="sync"
+            app:summary="@string/sync_preference_summary"
+            app:title="@string/sync_title" />
+    </PreferenceCategory>
     <PreferenceCategory app:title="Video and audio">
         <SwitchPreferenceCompat
             app:defaultValue="true"

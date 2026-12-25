@@ -1,6 +1,7 @@
 package se.ferrite.browser
 
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.widget.EditText
 import android.widget.Toast
@@ -9,9 +10,13 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SwitchPreferenceCompat
 import se.ferrite.browser.adblock.AdBlocker
+import se.ferrite.browser.sync.SyncActivity
 import java.text.DateFormat
 import java.util.Date
 
@@ -32,11 +37,36 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     class Fragment : PreferenceFragmentCompat() {
+        /** Settings can change under the screen: sync applies another device's. */
+        private val synced = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> showShared() }
+
+        private fun showShared() {
+            val s = context?.app?.settings?.shared() ?: return
+            findPreference<ListPreference>(Settings.SEARCH_ENGINE)?.value = s.searchEngine
+            findPreference<EditTextPreference>(Settings.HOMEPAGE)?.text = s.homepage
+            findPreference<SwitchPreferenceCompat>(Settings.ADBLOCK)?.isChecked = s.adblock
+        }
+
+        override fun onStart() {
+            super.onStart()
+            showShared()
+            requireContext().app.settings.prefs.registerOnSharedPreferenceChangeListener(synced)
+        }
+
+        override fun onStop() {
+            requireContext().app.settings.prefs.unregisterOnSharedPreferenceChangeListener(synced)
+            super.onStop()
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
             val ctx = requireContext()
             val settings = ctx.app.settings
 
+            findPreference<Preference>("sync")?.setOnPreferenceClickListener {
+                startActivity(Intent(ctx, SyncActivity::class.java))
+                true
+            }
             findPreference<Preference>("exceptions")?.apply {
                 fun summarize() {
                     val n = settings.exceptions.size
