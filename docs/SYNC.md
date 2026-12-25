@@ -27,6 +27,7 @@ Android (`android/rust`, over JNI). It knows nothing about SQLite, CEF or Androi
   nothing is answered to bytes that are not a valid handshake.
 - What a paired device sends is still checked: only http(s) addresses, length limits, known settings with
   valid values. A sent page is opened as an ordinary page, never as `ferrite://`, `file:` or `javascript:`.
+  The one internal address accepted is the homepage `ferrite://newtab/`, which is the default.
 
 ## Finding each other
 
@@ -44,7 +45,7 @@ The greater `(t, d)` wins, for the whole record. Merging is therefore commutativ
 
 | Collection | Id | Value |
 |---|---|---|
-| `bookmarks` | see below | `{kind, parent, title, url, pos}`; parents are ids or the roots `bar`, `other` |
+| `bookmarks` | see below | `{kind, parent, title, url, pos}` (`url` empty for folders); parents are ids or the roots `bar`, `other` |
 | `history` | hash of the URL | `{url, title, last, count}`; the last 90 days, at most 5000 |
 | `tabs` | device | `{name, kind, at, tabs: [{url, title}]}`; written only by that device, at most 500 |
 | `settings` | key | the value; only the shared keys below |
@@ -56,9 +57,12 @@ keeps and passes it on. The user chooses per device which collections take part 
 
 **Replica.** Each device keeps all records in `sync/replica.json` with a random `epoch` and gives each record it
 stores a growing local `seq`. A peer remembers `(epoch, seq)` of the last change it got, and asks for what is newer.
-So changes also travel through a third device. Deleted records are forgotten after 180 days; a peer that was away
-longer than that (or has another epoch) gets everything, and its own old records do not come back:
-it sends only records newer than its last sync.
+So changes also travel through a third device. The numbers received are kept in `replica.json` too, so they are
+never ahead of the records. A peer with another epoch gets everything. Deleted records are forgotten after
+180 days. A peer that was away longer than that still gets only what is newer than the number it has, and sends
+the same way: records unchanged since the last sync are never sent again, so what was deleted meanwhile does not
+come back. (It stays on the device that missed the deletion; a third device that newly pairs with that one can
+bring it back.) Forgetting the last peer throws the replica away.
 
 **Local data.** The browser's own database stays the truth for the user. There are no hooks in the code that
 changes bookmarks; instead one step, under one lock:
@@ -69,22 +73,34 @@ changes bookmarks; instead one step, under one lock:
 3. *Apply* the difference to the local database, in one transaction.
 4. Save the replica.
 
+Each record also notes whether the local database has had it; only such a record can be seen as deleted. So a
+collection that was switched off and on again, or history that fell off the end of the list, deletes nothing.
+
 The order matters: if the program dies between 3 and 4, the next scan sees rows it already knows by id and
 nothing is lost. The other order would turn unapplied bookmarks into deletions on every device.
 
 - **Lost databases.** The database holds a random instance id that the replica remembers. If they differ (new,
   restored or recreated database) the replica is thrown away and the device starts as new, so an empty database
   can never delete the bookmarks of other devices.
-- **The first sync** merges, it never deletes: nothing is scanned as deleted before the first merge is applied.
-  Before it the bookmarks are saved to `sync/bookmarks-before-sync.json`.
+- **The first sync** merges, it never deletes: nothing is scanned as deleted before the first merge is applied,
+  and during the first exchange with a peer a deletion it sends does not remove a bookmark or history entry that
+  is here; ours is stamped anew and goes back to it. Before it the bookmarks are saved to
+  `sync/bookmarks-before-sync.json`.
+- **A newcomer's values lose.** What a new replica finds in the database before its first merge is stamped as very
+  old (time 2 on the computer that shows its first code, otherwise 1), so joining does not overwrite the others'
+  settings or titles.
 - **Bookmark ids** are made from kind, folder path and URL when a bookmark is first seen (with a counter if taken), so
   the same bookmark on two devices becomes one. Afterwards the row keeps its id (column `sync_id`) when it is renamed
   or moved.
 - **Order** is a string key between the neighbours' keys (`pos`), so moving one bookmark changes one record.
 - **Trees stay trees.** Two devices can move folders into each other, or one can delete a folder that the other adds to.
-  A record whose parent is missing or part of a loop is shown under `other`; its record is not changed.
+  A record whose parent is missing or part of a loop is shown under `other`; its record is not changed. So are
+  folders deeper than 100.
+- **Local-only bookmarks** (`javascript:`, `file:`, ...) are not synced, keep their place, and move to `other` if
+  their folder is deleted elsewhere.
 - **Android** has a flat list with one row per URL. It shows all bookmarks, changes only title and deletion of records it
-  knows (all with that URL), keeps their folders, and adds new ones under `other`.
+  knows (all with that URL), keeps their folders, and adds new ones under `other`. Before its first merge it
+  adds none, so that a page the computer has in a folder is not duplicated under `other`.
 
 ## Protocol
 
@@ -95,6 +111,6 @@ After the handshake: messages of a 4-byte length and Noise frames, each message 
 - `bye`, and `ping` every 30 s. A connection stays open while the app is in use, and `changes` are sent as they
   happen (gathered for 2 s), so a sent page arrives at once.
 
-The phone connects, computers listen. Two computers pair by pasting the code; then the one that pasted connects.
+The phone connects, computers listen (IPv4). Two computers pair by pasting the code; then the one that pasted connects.
 When Ferrite for Android is not in use it connects about every 15 minutes on Wi-Fi if the user has turned on
 "Receive pages in the background", and shows received pages as a notification.
