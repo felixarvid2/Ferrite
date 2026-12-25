@@ -17,6 +17,7 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (4, "History\tCtrl+H", Some(Command::History)),
     (5, "Downloads\tCtrl+J", Some(Command::Downloads)),
     (6, "Bookmarks\tCtrl+Shift+O", Some(Command::Bookmarks)),
+    (EXTENSIONS_ITEM, "Extensions", Some(Command::Extensions)),
     (
         7,
         "Show bookmarks bar\tCtrl+Shift+B",
@@ -41,6 +42,9 @@ const ITEMS: &[(i32, &str, Option<Command>)] = &[
     (16, "Settings", Some(Command::Settings)),
     (17, "Quit\tCtrl+Shift+Q", Some(Command::Quit)),
 ];
+
+/// Menu id of the window with the extensions (only where they run).
+const EXTENSIONS_ITEM: i32 = 20;
 
 /// Menu id of the AI agent's panel (only where there is an agent).
 const AGENT_ITEM: i32 = 19;
@@ -68,7 +72,11 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
     for (id, label, _) in ITEMS {
         if *id == 0 {
             model.add_separator();
-        } else if *id != AGENT_ITEM || super::agent::offered(w.private, w.ai.is_some()) {
+        } else if match *id {
+            AGENT_ITEM => super::agent::offered(w.private, w.ai.is_some()),
+            EXTENSIONS_ITEM => super::extensions::offered(w.private, w.ai.is_some()),
+            _ => true,
+        } {
             model.add_item(*id, Some(&cef_str(label)));
         }
     }
@@ -104,6 +112,69 @@ wrap_menu_model_delegate! {
             };
             let win = self.win;
             later(move |s| commands::exec(s, win, command));
+        }
+    }
+}
+
+const MANAGE_ITEM: i32 = 201;
+const STORE_ITEM: i32 = 202;
+/// The first extension; the others follow.
+const FIRST_EXTENSION: i32 = 300;
+
+/// The menu of the extensions button. A choice opens the extension's popup
+/// where the menu was.
+pub fn show_extensions(s: &super::State, win: WinId, x: i32, y: i32) {
+    let Some(w) = s.windows.get(&win) else { return };
+    let Some(window) = w.window.clone() else {
+        return;
+    };
+    let list = &s.extensions.list;
+    let ids = list.iter().map(|e| e.id.clone()).collect();
+    let mut delegate = ExtensionsMenuDelegate::new(win, ids, x, y);
+    let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
+        return;
+    };
+    for (id, e) in (FIRST_EXTENSION..).zip(list) {
+        let name = e.name.replace('&', "&&");
+        let label = match (e.enabled, &e.popup) {
+            (false, _) => format!("{name} (off)"),
+            (true, None) => format!("{name} (nothing to show)"),
+            (true, Some(_)) => name,
+        };
+        model.add_item(id, Some(&cef_str(&label)));
+        model.set_enabled(id, (e.enabled && e.popup.is_some()) as i32);
+    }
+    if !list.is_empty() {
+        model.add_separator();
+    }
+    model.add_item(MANAGE_ITEM, Some(&cef_str("Manage extensions")));
+    model.add_item(STORE_ITEM, Some(&cef_str("Chrome Web Store")));
+    let mut point = Point { x, y };
+    w.ui_view.convert_point_to_screen(Some(&mut point));
+    window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPRIGHT);
+}
+
+wrap_menu_model_delegate! {
+    struct ExtensionsMenuDelegate {
+        win: WinId,
+        ids: Vec<String>,
+        x: i32,
+        y: i32,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
+            let (win, x, y) = (self.win, self.x, self.y);
+            match command_id {
+                MANAGE_ITEM => later(super::extensions::open_manager),
+                STORE_ITEM => later(move |s| super::extensions::open_store(s, win)),
+                _ => {
+                    let index = usize::try_from(command_id - FIRST_EXTENSION).ok();
+                    if let Some(id) = index.and_then(|i| self.ids.get(i)).cloned() {
+                        later(move |s| super::extensions::open_popup(s, win, &id, x, y));
+                    }
+                }
+            }
         }
     }
 }

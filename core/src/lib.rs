@@ -8,6 +8,7 @@ pub mod color_theme;
 pub mod commands;
 pub mod db;
 pub mod downloads;
+pub mod extensions;
 pub mod history;
 pub mod importer;
 pub mod omnibox;

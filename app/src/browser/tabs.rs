@@ -67,6 +67,7 @@ fn empty_tab(id: TabId, win: WinId, url: &str, opts: &NewTab) -> Tab {
         ai_who: opts.ai.unwrap_or_default(),
         ai_taken_back: false,
         from_ai: false,
+        chrome_id: None,
         load_seq: 0,
     }
 }
@@ -103,8 +104,12 @@ pub fn new_tab(s: &mut State, win: WinId, url: &str, opts: NewTab) -> Option<Tab
     if !s.windows.contains_key(&win) {
         return None;
     }
+    let manager = super::extensions::takes(url);
+    if manager && s.windows.get(&win).is_some_and(|w| !w.tabs.is_empty()) {
+        return None;
+    }
     let id = next_id();
-    let url = if url.is_empty() {
+    let url = if url.is_empty() || manager {
         super::NEW_TAB_URL
     } else {
         url
@@ -504,6 +509,9 @@ pub fn load_url(s: &mut State, tab: TabId, url: &str) {
 
 /// [`load_url`] without moving the focus.
 pub fn load_quietly(s: &mut State, tab: TabId, url: &str) {
+    if super::extensions::takes(url) {
+        return;
+    }
     let Some(t) = s.tabs.get_mut(&tab) else {
         return;
     };
@@ -638,6 +646,7 @@ pub fn tab_slept(s: &mut State, tab: TabId) {
     if let Some(t) = s.tabs.get_mut(&tab) {
         t.browser = None;
         t.discarding = false;
+        t.chrome_id = None;
         t.loading = false;
     }
     super::mcp::sync_tab(s, tab);

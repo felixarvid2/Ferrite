@@ -166,6 +166,7 @@ function renderNav() {
     $("find-count").classList.toggle("none", !!find.text && !find.count);
   }
   $("crashbar").hidden = !nav.crashed;
+  $("extensions").hidden = !state.extensions;
   $("agent").hidden = state.agent == null;
   $("agent").classList.toggle("open", !!state.agent);
   $("agent").setAttribute("aria-pressed", String(!!state.agent));
@@ -320,6 +321,7 @@ $("home").onclick = () => cmd("home");
 $("star").onclick = () => api("toggle_bookmark").then(added => added != null && ferrite.toast(added ? "Bookmark added" : "Bookmark removed"));
 $("shield").onclick = () => { const r = $("shield").getBoundingClientRect(); api("blocking_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("pass").onclick = () => { const r = $("pass").getBoundingClientRect(); api("password_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
+$("extensions").onclick = () => { const r = $("extensions").getBoundingClientRect(); api("extensions_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("agent").onclick = () => cmd("ask_agent");
 $("downloads").onclick = () => cmd("downloads");
 $("zoom").onclick = () => cmd("zoom_reset");

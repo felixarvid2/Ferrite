@@ -58,6 +58,8 @@ pub enum Command {
     PinTab,
     /// Open or close the panel of the system's AI agent.
     AskAgent,
+    /// The window with the user's Chrome extensions.
+    Extensions,
     Quit,
 }
 

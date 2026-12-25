@@ -302,7 +302,7 @@ phone.
 
 - Fills logins from Proton Pass through Proton's official `pass-cli`
   (Settings > Passwords; run `pass-cli login` once; needs a Proton Pass plan
-  with CLI access). Ferrite does not support its browser extension.
+  with CLI access). Its browser extension can be installed (see "Chrome extensions"); its popup opens, but signing in with it is not tested.
 - Verified with a fake `pass-cli` only (no Proton account in the dev
   container): the key button appears on a matching site, the native menu
   lists "username — title", choosing it fills username and password and fires
@@ -441,6 +441,18 @@ phone.
   page shows. A login with several TOTP fields gets the field named `totp`,
   else the first by name.
 
+### Chrome extensions (0.7.0, unreleased)
+
+- Dark Reader from the Chrome Web Store, in the real browser (X11, Xvfb): install with Chromium's permission
+  dialog, on and off, options page, removal. The install lasted after a restart. An older Dark Reader was
+  replaced by the current version: at once when `chrome://extensions` was asked to update, and with
+  the timed check it was downloaded and in use after the next start.
+- Installed and run: uBlock Origin Lite, SponsorBlock, Bitwarden and Proton Pass. Their popups open and show
+  the right content. Signing in and autofill were not tested.
+- Own test extensions: messages, the active tab, blocking rules, and attempts to reach `ferrite://` pages
+  and the JSON API (abuse test 14 in `.claude/skills/ferrite-security/SKILL.md`).
+- Not tested: Wayland, keyboard shortcuts of extensions.
+
 ## Not verified
 
 - YouTube video: www.youtube.com redirected to Google's "unusual traffic" page
@@ -501,7 +513,7 @@ phone.
 
 - Fills logins from Proton Pass through Proton's official `pass-cli`
   (Settings > Passwords; run `pass-cli login` once; needs a Proton Pass plan
-  with CLI access). Ferrite does not support its browser extension.
+  with CLI access). Its browser extension can be installed (see "Chrome extensions"); its popup opens, but signing in with it is not tested.
 - Verified with a fake `pass-cli` only (no Proton account in the dev
   container): the key button appears on a matching site, the native menu
   lists "username — title", choosing it fills username and password and fires
@@ -548,11 +560,20 @@ phone.
 - Linux only (Unix socket). The AppImage's `ferrite-mcp` path changes with every run.
 - The AI window is not restored and not counted as "the last window" for session saving.
 
+### Chrome extensions
+
+- An extension without a popup does nothing when chosen (`chrome.action.onClicked` is not sent).
+- Extension items are not in the page's right-click menu.
+- An extension that asks for the active tab while its popup is closed gets no answer.
+- `chrome.tabs.create` from the background fails with "No current window", so a welcome page may not open.
+- An extension with only the `activeTab` permission does not get access to the page.
+- No side panels. No badge or icon in the toolbar: names only. Tab lists show only the active tab.
+
 ### Not implemented
 
 - A built-in password manager. Ferrite fills from and saves to Proton Pass
   only; there is no update/change-password flow yet.
-- Extensions (possible in part; see "Chrome extensions" in `docs/ARCHITECTURE.md`).
+- Chrome extensions beyond the limits listed under "Chrome extensions" above.
 - Spell-check UI.
 - Reader mode.
 - Per-site zoom memory (Chromium may keep it).

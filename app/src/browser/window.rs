@@ -281,6 +281,7 @@ fn window_destroyed(s: &mut State, win: WinId) {
         .retain(|who, _| windows.values().any(|w| w.ai == Some(*who)));
     // The conversation in its panel ended with it.
     super::drive::end(s, win);
+    super::extensions::window_gone(s, win);
     if !s.windows.values().any(|w| w.private) {
         s.private_context = None;
     }
@@ -502,7 +503,11 @@ wrap_window_delegate! {
                     window.layout();
                 }
             }
-            later(|s| s.schedule_session_save());
+            let win = self.win_id;
+            later(move |s| {
+                super::extensions::window_changed(s, win);
+                s.schedule_session_save();
+            });
         }
 
         // cef-rs defaults these to 0 (CEF's C++ defaults are true): without
@@ -647,7 +652,7 @@ fn window_name(private: bool, ai: bool) -> &'static str {
 /// that writes the strings straight into CEF's struct. (cef-rs's wrapper for
 /// `get_linux_window_properties` drops owned strings written into the
 /// out-parameter, so its safe version always yields empty values.)
-fn install_linux_window_properties(delegate: &mut WindowDelegate) {
+pub(super) fn install_linux_window_properties(delegate: &mut WindowDelegate) {
     let raw = ImplWindowDelegate::get_raw(delegate);
     if raw.is_null() {
         return;
@@ -685,7 +690,7 @@ extern "C" fn linux_window_properties_c(
 /// window directly too (install_linux_window_properties covers X11 and
 /// Wayland through CEF; this only matters if CEF ever ignores it).
 #[cfg(target_os = "linux")]
-fn set_wm_class(window: &Window) {
+pub(super) fn set_wm_class(window: &Window) {
     use std::ffi::CString;
     let xid = window.window_handle();
     let display = get_xdisplay();
@@ -711,4 +716,4 @@ fn set_wm_class(window: &Window) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn set_wm_class(_window: &Window) {}
+pub(super) fn set_wm_class(_window: &Window) {}

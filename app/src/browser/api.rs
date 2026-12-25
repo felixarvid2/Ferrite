@@ -127,6 +127,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
         }),
         "pass_save": passwords::prompt_json(s, w.active),
         "agent": super::agent::offered(w.private, w.ai.is_some()).then_some(w.agent.open),
+        "extensions": super::extensions::offered(w.private, w.ai.is_some()).then_some(s.extensions.list.len()),
         "maximized": w.window.as_ref().is_some_and(|w| w.is_maximized() != 0),
     })
 }
@@ -136,6 +137,7 @@ const UI_ONLY: &[&str] = &[
     "window",
     "set_height",
     "menu",
+    "extensions_menu",
     "tab_menu",
     "activate_tab",
     "move_tab",
@@ -172,7 +174,9 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         .is_some_and(|b| b.identifier() == browser_id);
     // The agent's panel shows text written by a model that has read web pages:
     // it gets its own commands and no others, and nobody else gets those.
-    if matches!(caller, BrowserRef::Agent(_)) != command.starts_with("agent_") {
+    if matches!(caller, BrowserRef::Agent(_)) != command.starts_with("agent_")
+        || matches!(caller, BrowserRef::Extension(_))
+    {
         bail!("'{command}' is not available here");
     }
     if let Some(command) = command.strip_prefix("agent_") {
@@ -227,7 +231,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 tabs::new_tab(s, win, &url, opts);
             } else if let Some(tab) = match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) | BrowserRef::Agent(_) => active,
+                BrowserRef::Ui(_) | BrowserRef::Agent(_) | BrowserRef::Extension(_) => active,
             } {
                 super::mcp::user_navigates(s, tab);
                 tabs::load_url(s, tab, &url);
@@ -259,7 +263,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
         "close_tab" => {
             let tab = tab_arg(&args).or(match caller {
                 BrowserRef::Tab(t) => Some(t),
-                BrowserRef::Ui(_) | BrowserRef::Agent(_) => active,
+                BrowserRef::Ui(_) | BrowserRef::Agent(_) | BrowserRef::Extension(_) => active,
             });
             if let Some(tab) = tab {
                 let tab = tab_in_window(s, win, tab)?;
@@ -298,6 +302,11 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 arg_i64(&args, "x")? as i32,
                 arg_i64(&args, "y")? as i32,
             );
+            Value::Null
+        }
+        "extensions_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            menu::show_extensions(s, win, x, y);
             Value::Null
         }
         "tab_menu" => {

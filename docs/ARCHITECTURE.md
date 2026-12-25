@@ -56,25 +56,47 @@ the same. The features that Alloy does not provide are implemented in Ferrite:
 JavaScript dialogs (alert, confirm, prompt) and the file chooser (GTK) come from
 CEF and were verified to work.
 
-Trade-offs of Alloy: Chrome extensions only in part (see below), no Chrome password manager or
+Trade-offs of Alloy: Chrome extensions need Ferrite's own toolbar menu, popups and active-tab answers (see below), no Chrome password manager or
 autofill UI, no Chrome print preview (the system print dialog is used).
 
-### Chrome extensions (tried, not supported yet)
+### Chrome extensions
 
-Tried with CEF 158 and a scratch prototype. Alloy tabs share the profile's extension system:
+Chromium installs, runs and updates the extensions, and shows its own permission dialogs. Ferrite adds
+what a Chrome window would have. The code is `app/src/browser/extensions.rs` (see its header comment),
+`app/src/browser/extension_shim.js` and `core/src/extensions.rs`.
 
-- Work in Alloy tabs: content scripts, messages, `declarativeNetRequest`, `webRequest`, `storage`,
-  `scripting.executeScript`, `tabs.sendMessage` and `tabs.get` with a known id. uBlock Origin Lite blocked
-  ads and Dark Reader darkened pages. Bitwarden, Proton Pass, SponsorBlock and Tampermonkey started; what
-  they do was not tried.
-- Do not work, since Alloy tabs are in no Chrome tab strip: `tabs.query` and `windows.getAll` are empty,
-  `tabs.create` and `action.openPopup` fail. A popup opened as a page runs, but finds no active tab.
-- A Chrome-style window (`browser_host_create_browser`, `RuntimeStyle::CHROME`) in the same process shows
-  `chrome://extensions` and the Chrome Web Store. Installing from the store worked, with Chrome's own
-  permission dialog, and lasted after a restart. The extension ran in normal tabs, not in a private window.
-- Missing for real support: a toolbar button with the popup, answers to "which tab is active", context menu
-  items, and rules for AI windows, handed-over tabs and `ferrite://` pages. Automatic updates of
-  extensions were not tried.
+- **The list** is read from Chromium's `extensions.settings` preference and the extensions' manifests
+  (`core/src/extensions.rs`). It feeds the toolbar menu.
+- **The popup** is a browser of its own, above the page, that loads the extension's popup page. Alloy tabs
+  are in no Chrome window, so Chromium answers "no tab" when an extension asks for the active one.
+  `extension_shim.js` answers instead, in the popup and, while it is open, in the extension's service
+  worker. The shim is attached over DevTools: the popup first loads the extension's manifest, attaches to
+  the worker, and then loads the real page.
+- **The tab id**: CEF's browser id is not the extension tab id. `find_tab` mutes the tab for a moment and
+  takes the id of the tab that became muted. Ferrite's own pages are reported as `about:blank`.
+- **Windows made by Chromium** (an extension's `windows.create` or `openOptionsPage`, uninstall pages) arrive
+  through `BrowserProcessHandler::default_client` and become tabs.
+- **The window "Extensions"** (`open_manager`) shows Chromium's `chrome://extensions`, where extensions are
+  turned off, removed and given site access. It is a window of its own, because it needs a Chrome-style
+  view (see "Why Alloy"). It can show nothing else: new windows, files and DevTools shortcuts are filtered.
+
+Only normal windows of the standard edition get extensions. Private windows, AI windows (which have contexts
+of their own), the MCP edition and Android do not.
+
+Extension pages are not trusted (`may_open` in `core/src/extensions.rs`, `api.rs`):
+
+- They reach neither `ferrite://` pages nor the JSON API: `BrowserRef::Extension` is refused. Content
+  scripts do not run on `ferrite://`.
+- An extension with the `debugger` permission cannot attach to `ferrite://` pages.
+- `tabs.update`, `window.open` and location changes to `ferrite://` are blocked. A popup or its worker can
+  open only http(s) pages and the extension's own pages.
+- Permission prompts from a popup are denied.
+
+An extension with access to all sites can read and change every page in normal windows, as in Chrome. That
+includes pages an AI works in. The user decides at install.
+
+Not done yet: extension items in the page's context menu, side panels, toolbar badges and icons. From the
+background, `chrome.tabs.create` fails with "No current window", so a welcome page may not open.
 
 ## Threading and state
 

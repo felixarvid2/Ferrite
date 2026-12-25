@@ -271,6 +271,7 @@ pub fn exec(s: &mut State, win: WinId, command: Command) {
             }
         }
         AskAgent => super::agent::toggle(s, win),
+        Extensions => super::extensions::open_manager(s),
         Quit => {
             let ids: Vec<WinId> = s.windows.keys().copied().collect();
             // Keep every normal window in the session, not just the last.

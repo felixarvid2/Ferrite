@@ -14,6 +14,7 @@ pub mod commands;
 pub mod context_menu;
 pub mod downloads;
 pub mod drive;
+pub mod extensions;
 pub mod handlers;
 pub mod import;
 pub mod inject;
@@ -94,6 +95,9 @@ pub struct Tab {
     /// A page the AI controlled opened it: no downloads, until the user takes
     /// it somewhere else.
     pub from_ai: bool,
+    /// The id that Chromium gives extensions for this tab, once it is known
+    /// (see `extensions.rs`).
+    pub chrome_id: Option<i64>,
     /// Counts loads started in this tab (the MCP tools wait on it).
     pub load_seq: u64,
 }
@@ -157,6 +161,8 @@ pub enum BrowserRef {
     Ui(WinId),
     /// The AI agent's panel: may only use the `agent_*` commands.
     Agent(WinId),
+    /// The popup of a Chrome extension: may not use the API at all.
+    Extension(WinId),
 }
 
 pub struct State {
@@ -171,6 +177,10 @@ pub struct State {
     pub browsers: HashMap<i32, BrowserRef>,
     pub content_client: Client,
     pub ui_client: Client,
+    /// Popups of Chrome extensions, and the window that lists them.
+    pub extension_client: Client,
+    pub manager_client: Client,
+    pub extensions: extensions::Extensions,
     pub private_context: Option<RequestContext>,
     /// In-memory contexts of the AI windows, one for each AI (not the user's
     /// profile).
@@ -274,6 +284,9 @@ pub fn start() {
         browsers: HashMap::new(),
         content_client: handlers::make_client(handlers::ClientKind::Content),
         ui_client: handlers::make_client(handlers::ClientKind::Ui),
+        extension_client: handlers::make_client(handlers::ClientKind::Extension),
+        manager_client: handlers::make_client(handlers::ClientKind::Manager),
+        extensions: extensions::Extensions::default(),
         private_context: None,
         ai_contexts: HashMap::new(),
         downloads: downloads::Downloads::default(),
@@ -307,6 +320,7 @@ pub fn start() {
         theme::apply_to_context(s, None);
         session::restore_or_open(s, &launch);
         mcp::apply_settings(s);
+        extensions::start(s);
     });
 }
 
@@ -422,7 +436,7 @@ impl State {
     pub fn win_of_browser(&self, browser_id: i32) -> Option<WinId> {
         match self.browsers.get(&browser_id)? {
             BrowserRef::Tab(t) => self.tabs.get(t).map(|t| t.win),
-            BrowserRef::Ui(w) | BrowserRef::Agent(w) => Some(*w),
+            BrowserRef::Ui(w) | BrowserRef::Agent(w) | BrowserRef::Extension(w) => Some(*w),
         }
     }
 

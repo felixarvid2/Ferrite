@@ -62,6 +62,10 @@ wrap_browser_process_handler! {
             crate::browser::start();
         }
 
+        fn default_client(&self) -> Option<Client> {
+            Some(crate::browser::extensions::stray_client())
+        }
+
         fn on_already_running_app_relaunch(
             &self,
             command_line: Option<&mut CommandLine>,

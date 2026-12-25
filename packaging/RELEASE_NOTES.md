@@ -22,6 +22,14 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
 - AI control (MCP): a snapshot could contain the value of a password field that had no label. It never does
   now. A tab opened by a page that an AI controls can no longer download files.
 - Esc leaves a page's full screen. CEF left this to the app, so Ferrite did not leave it before.
+- Chrome extensions, first version (standard Ferrite, normal windows only; not private or AI windows, the
+  MCP edition or Android). Install one from the Chrome Web Store in an ordinary tab with "Add to Chrome".
+  Installs last after a restart and update themselves. A puzzle-piece button in the toolbar lists the
+  extensions and opens their popups. The window "Extensions" (main menu) turns them off, removes them and
+  gives them site access. An extension with access to all sites can read and change every page in normal
+  windows, so decide at install. The limits are in `docs/STATUS.md`.
+- Earlier versions could already install from the Web Store, but showed no list and had no way to turn an
+  extension off or remove it. Open the window "Extensions" (main menu) once and check the list.
 
 ## New in 0.6.1
 

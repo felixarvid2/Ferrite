@@ -25,6 +25,7 @@ Ferrite is at an early stage and is only tested on Linux/X11. See
 - Tab sleeping unloads idle background tabs to save memory.
 - Proton Pass logins can be filled, saved after you sign in, and 2FA codes
   fetched, through Proton's `pass-cli` (Settings > Passwords).
+- Chrome extensions from the Chrome Web Store, in standard Ferrite (see Extensions below).
 - Bookmarks and history can be imported from Chrome, Chromium, Brave, Edge, Vivaldi
   and Firefox profiles (Settings > Import). Passwords are not imported.
 - Ad and tracker blocking uses EasyList, EasyPrivacy and uBlock Origin's lists
@@ -99,6 +100,34 @@ Without the config file there is no button, menu item or shortcut.
 - The agent has the tools of Ferrite's MCP server, less `evaluate`. Settings, internal pages, downloads,
   permissions and Proton Pass stay closed to AI-controlled tabs, as with MCP. Nor can a tab that such a
   page opened download anything, until you go somewhere else in it.
+
+## Extensions
+
+Standard Ferrite runs Chrome extensions from the Chrome Web Store, with Chromium's own install and
+permission dialogs. This is the first version; its limits are listed in [docs/STATUS.md](docs/STATUS.md).
+
+- **Install**: open the [Chrome Web Store](https://chromewebstore.google.com/category/extensions) in an
+  ordinary tab and click "Add to Chrome". Installs last after a restart and update
+  themselves (an extension that is running gets the new version at the next start).
+- **Toolbar**: a puzzle-piece button appears when at least one extension is installed. It lists the
+  extensions; choosing one opens its popup over the page. The menu also has "Manage extensions" and
+  "Chrome Web Store".
+- **Popup**: closes with Esc, a click elsewhere, or when the window changes size. At most 800 x 600.
+- **Manage**: the main menu item "Extensions" (or typing `chrome://extensions`) opens a small window with
+  Chromium's extension page. Extensions are turned off, removed and given site access there. Links and
+  options pages open as tabs.
+- **Where**: normal windows of the standard edition only. Not in private windows, AI windows, Ferrite-mcp
+  or Android. `--disable-extensions` starts Ferrite without them.
+- **Access**: an extension with access to all sites can read and change every page in normal windows, as
+  in Chrome, including pages an AI works in. Decide at install. Extension pages cannot reach `ferrite://`
+  pages or the JSON API.
+- **AI**: an AI cannot install extensions, because AI-controlled tabs may not open the Chrome Web Store.
+- **Earlier versions** could install from the Web Store too, but showed no list and had no way to turn off
+  or remove an extension. Open "Extensions" once after updating to 0.7.0 and check the list.
+
+Not supported yet: a toolbar badge or icon (names only in the menu), choosing an extension without a popup
+does nothing, extension items are not in the page's right-click menu, no side panels. Keyboard shortcuts of
+extensions and Wayland are not tested.
 
 ## Controlling Ferrite from an AI (MCP)
 

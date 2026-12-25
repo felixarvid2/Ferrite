@@ -80,6 +80,14 @@ pub fn send(browser: &mut Browser, method: &str, params: Value) -> Option<i32> {
     send_with_id(browser, id, method, params).then_some(id)
 }
 
+/// Like [`send`], to another target that this browser is attached to.
+pub fn send_to(browser: &mut Browser, session: &str, method: &str, params: Value) {
+    let msg = serde_json::json!({ "id": next_id(), "sessionId": session, "method": method, "params": params });
+    if let Some(host) = browser.host() {
+        host.send_dev_tools_message(Some(msg.to_string().as_bytes()));
+    }
+}
+
 fn send_with_id(browser: &mut Browser, id: i32, method: &str, params: Value) -> bool {
     let Some(host) = browser.host() else {
         return false;
@@ -173,6 +181,14 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
+        fn on_dev_tools_message(
+            &self,
+            browser: Option<&mut Browser>,
+            message: Option<&[u8]>,
+        ) -> ::std::os::raw::c_int {
+            super::extensions::on_message(browser, message.unwrap_or_default()) as i32
+        }
+
         fn on_dev_tools_method_result(
             &self,
             browser: Option<&mut Browser>,

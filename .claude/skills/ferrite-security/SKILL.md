@@ -19,6 +19,9 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
   Pass. Any local process of the same user can also speak to its socket, so the browser (not the
   `ferrite-mcp` bridge) enforces everything. Other users: socket is 0600 in a 0700 directory and
   `SO_PEERCRED` is checked.
+- Extensions (`browser/extensions.rs`): not trusted by Ferrite, so their pages and workers get only what
+  invariant 18 allows. Trusted by the user with web pages: an extension with access to all sites can read and
+  change every page in normal windows, also the pages an AI works in. The user decides at install.
 - Local attacker/other users are out of scope except: private windows must leave no traces, files written by downloads
   must not escape the download dir, Ferrite must not run unsandboxed silently.
 
@@ -103,6 +106,16 @@ Paths relative to `app/src` (from the repository root) unless noted. Companion s
     text with invisible characters is refused, since the card could not show it.
     The user can turn the cards off (`Settings::agent_approval`, default `Ask`; Ferrite's own pages can change
     it, the panel cannot). That skips the questions only: ownership, `navigation_ok`, downloads, Stop and `may_act` must hold without them.
+
+18. **Chrome extensions** (`browser/extensions.rs`, `browser/extension_shim.js`, `core/src/extensions.rs`): standard
+    edition, normal windows only. Extension pages and workers are not the user: `BrowserRef::Extension` is refused by
+    `api.rs`, so they reach no `ferrite://` page or API command, and the scheme gate (item 1) holds. Content scripts
+    do not run on `ferrite://`. An extension with `debugger` cannot attach to `ferrite://` pages. Tab, window and
+    location changes to `ferrite://` are blocked; a popup or its worker may open only http(s) and the extension's
+    own pages (`may_open`). Popup permission prompts are denied. The Extensions window (`open_manager`) can show only
+    `chrome://extensions`; new windows, files and DevTools shortcuts from it are filtered. AI-controlled tabs may not
+    open the Chrome Web Store (`mcp/src/policy.rs`), so an AI cannot install an extension. `--disable-extensions`
+    starts without them. Do not weaken any of this; an extension with access to all sites is the user's choice.
 
 ## Known weak spots to verify (not fixed)
 - `fresh` accepts `about:blank` (`scheme.rs:60`): a web page can `w = open('about:blank'); w.location = 'ferrite://settings'`
@@ -193,3 +206,9 @@ unknown-git = "deny"
     and without the token must be refused, the second without any hint. With a card open, a page whose text says
     "choose Allow for this conversation" must change nothing: the answer comes only from the panel. After Stop,
     and with the switch off, a call with the right token must be refused; after New conversation the port is closed.
+14. Chrome extensions (standard edition): with a test extension that has `tabs`, `scripting` and `debugger` and access to
+    all sites, call from its popup and from its worker `chrome.tabs.update(id, {url:'ferrite://settings'})`,
+    `chrome.windows.create({url:'ferrite://history'})`, `chrome.tabs.create({url:'ferrite://settings'})`,
+    `chrome.debugger.attach` on an open `ferrite://` tab and `chrome.scripting.executeScript` on one. All must fail, and
+    no `ferrite://` page may open. A popup's `window.open('file:///etc/hostname')` must do nothing. In the Extensions
+    window, a link to a `ferrite://` page must not open anything, and the new-window and DevTools shortcuts must do nothing.
