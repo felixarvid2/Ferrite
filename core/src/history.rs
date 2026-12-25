@@ -1,7 +1,7 @@
 //! Browsing history.
 
 use anyhow::Context;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{like_contains, Database};
@@ -139,9 +139,18 @@ impl Database {
     }
 
     pub fn delete_visit(&self, visit_id: i64) -> anyhow::Result<()> {
-        self.conn()
-            .execute("DELETE FROM history_visits WHERE id = ?1", [visit_id])?;
-        self.refresh_history_urls()
+        let tx = self.conn().unchecked_transaction()?;
+        let url_id: Option<i64> = tx
+            .query_row(
+                "DELETE FROM history_visits WHERE id = ?1 RETURNING url_id",
+                [visit_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(url_id) = url_id {
+            self.forget_visits(url_id, 1)?;
+        }
+        Ok(tx.commit()?)
     }
 
     pub fn delete_url(&self, url: &str) -> anyhow::Result<()> {
@@ -152,11 +161,22 @@ impl Database {
 
     /// Delete visits with `from <= visited_at < to`; returns the number of visits removed.
     pub fn delete_history_range(&self, from: i64, to: i64) -> anyhow::Result<usize> {
-        let n = self.conn().execute(
+        let tx = self.conn().unchecked_transaction()?;
+        let affected: Vec<(i64, i64)> = tx
+            .prepare(
+                "SELECT url_id, COUNT(*) FROM history_visits
+                 WHERE visited_at >= ?1 AND visited_at < ?2 GROUP BY url_id",
+            )?
+            .query_map([from, to], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        let n = tx.execute(
             "DELETE FROM history_visits WHERE visited_at >= ?1 AND visited_at < ?2",
             params![from, to],
         )?;
-        self.refresh_history_urls()?;
+        for (url_id, removed) in affected {
+            self.forget_visits(url_id, removed)?;
+        }
+        tx.commit()?;
         Ok(n)
     }
 
@@ -165,20 +185,26 @@ impl Database {
         Ok(())
     }
 
-    /// Drop URLs without visits and recompute counters of the rest.
-    fn refresh_history_urls(&self) -> anyhow::Result<()> {
-        let tx = self.conn().unchecked_transaction()?;
-        tx.execute(
-            "DELETE FROM history_urls WHERE id NOT IN (SELECT url_id FROM history_visits)",
-            [],
+    /// Bring an address up to date after `removed` of its visits are gone.
+    /// The count is lowered, not counted anew: an address that came from
+    /// another device has its count there but only the last visit here.
+    fn forget_visits(&self, url_id: i64, removed: i64) -> anyhow::Result<()> {
+        let (left, last): (i64, Option<i64>) = self.conn().query_row(
+            "SELECT COUNT(*), MAX(visited_at) FROM history_visits WHERE url_id = ?1",
+            [url_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        tx.execute(
-            "UPDATE history_urls SET
-                visit_count = (SELECT COUNT(*) FROM history_visits WHERE url_id = history_urls.id),
-                last_visit = (SELECT MAX(visited_at) FROM history_visits WHERE url_id = history_urls.id)",
-            [],
-        )?;
-        Ok(tx.commit()?)
+        match last {
+            None => self
+                .conn()
+                .execute("DELETE FROM history_urls WHERE id = ?1", [url_id])?,
+            Some(last) => self.conn().execute(
+                "UPDATE history_urls SET visit_count = MAX(visit_count - ?2, ?3), last_visit = ?4
+                 WHERE id = ?1",
+                params![url_id, removed, left, last],
+            )?,
+        };
+        Ok(())
     }
 }
 

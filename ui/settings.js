@@ -6,10 +6,9 @@ async function load() {
   const sel = document.getElementById("engines");
   sel.replaceChildren(...r.engines.map(e => el("option", { value: e.id, text: e.name })), el("option", { value: "custom", text: t("Custom…") }));
   document.getElementById("language").replaceChildren(el("option", { value: "system", text: t("System default") }), ...r.languages.map(l => el("option", { value: l.id, text: l.name })));
-  for (const input of document.querySelectorAll("[data-key]")) {
-    const v = settings[input.dataset.key];
-    if (input.type === "checkbox") input.checked = !!v; else input.value = String(v);
-  }
+  showValues();
+  document.getElementById("sync-section").hidden = r.edition === "mcp";
+  if (r.edition !== "mcp") startSync();
   document.getElementById("agent-section").hidden = !r.agent;
   renderColors(r);
   renderExceptions();
@@ -22,6 +21,12 @@ async function load() {
   loadImport();
   const a = await api("about");
   document.getElementById("about").textContent = `Ferrite ${a.ferrite} · Chromium ${a.chromium} · CEF ${a.cef}` + (a.sandbox ? "" : " · " + t("sandbox disabled"));
+}
+function showValues() {
+  for (const input of document.querySelectorAll("[data-key]")) {
+    const v = settings[input.dataset.key];
+    if (input.type === "checkbox") input.checked = !!v; else input.value = String(v);
+  }
 }
 function renderColors(r) {
   document.getElementById("color-row").hidden = r.edition === "mcp";
@@ -188,6 +193,124 @@ async function pollImport() {
     await new Promise(r => setTimeout(r, 400));
   }
 }
+// ---------------------------------------------------------------- sync
+let syncTimer = 0, syncShown = "", pairingDialog = null, syncNotice = "";
+const syncDialog = document.getElementById("sync-dialog");
+function startSync() {
+  if (syncTimer) return;
+  syncTimer = setInterval(() => { if (!document.hidden) loadSync(); }, 1000);
+  loadSync();
+}
+function syncWhen(d) {
+  if (d.connected) return t("Connected");
+  if (!d.last_sync) return t("Not synced yet");
+  return t("Last synced {day} at {time}", { day: fmtDay(d.last_sync).toLowerCase(), time: fmtTime(d.last_sync) });
+}
+function renderDevices(list) {
+  const rows = list.map(d => el("div", { class: "row hoverable", "data-device": d.name },
+    el("div", { class: "grow" }, el("div", { class: "title", text: d.name }),
+      el("div", { class: "sub", text: `${d.kind === "phone" ? t("Phone") : t("Computer")} · ${syncWhen(d)}` })),
+    el("button", { class: "btn sm danger", text: t("Remove"), onclick: async () => {
+      if (!confirm(t("Remove “{name}”? It stops syncing with this computer. Nothing is deleted.", { name: d.name }))) return;
+      await api("sync_forget", { id: d.id });
+      loadSync();
+    } })));
+  document.getElementById("sync-devices").replaceChildren(...rows);
+}
+function syncMessage(text) {
+  const row = document.getElementById("sync-message");
+  row.hidden = !text;
+  row.textContent = text;
+}
+function closePairing() {
+  pairingDialog = null;
+  if (syncDialog.open) syncDialog.close();
+}
+// The dialog follows the state: the code arrives a moment after it is asked
+// for, and goes away when a device has used it or it is too old.
+function renderPairing(r) {
+  if (!pairingDialog) return;
+  const qr = document.getElementById("sync-qr"), text = document.getElementById("sync-code"), left = document.getElementById("sync-left");
+  if (r.code && r.code.text !== pairingDialog.stale) {
+    if (pairingDialog.code !== r.code.text) {
+      pairingDialog.code = r.code.text;
+      qr.src = "data:image/svg+xml," + encodeURIComponent(r.code.svg);
+      qr.hidden = false;
+      text.value = r.code.text;
+    }
+    const s = Math.max(0, Math.round((r.code.expires - Date.now()) / 1000));
+    left.textContent = t("Valid for {time}, for one device.", { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` });
+    return;
+  }
+  const added = r.devices.some(d => !pairingDialog.before.includes(d.id));
+  if (pairingDialog.code || r.error) {
+    syncNotice = added ? t("Device added.") : (r.error || t("The code is no longer valid."));
+    closePairing();
+  }
+}
+async function loadSync() {
+  let r;
+  try { r = await api("sync_state"); } catch (_) { return; }
+  const list = JSON.stringify(r.devices.map(d => [d.id, d.name, d.kind, syncWhen(d)]));
+  if (list !== syncShown) { syncShown = list; renderDevices(r.devices); }
+  document.getElementById("sync-options").hidden = !r.devices.length;
+  for (const input of document.querySelectorAll("[data-sync]")) if (input !== document.activeElement) input.checked = r.collections[input.dataset.sync];
+  renderPairing(r);
+  document.getElementById("sync-pair").disabled = r.pairing;
+  syncMessage(r.pairing ? t("Pairing…") : (r.error || syncNotice));
+}
+document.getElementById("sync-add").onclick = async () => {
+  syncNotice = "";
+  let r;
+  try { r = await api("sync_state"); await api("sync_pair_start"); }
+  catch (e) { syncMessage(e.message); return; }
+  pairingDialog = { code: "", stale: r.code && r.code.text, before: r.devices.map(d => d.id) };
+  document.getElementById("sync-qr").hidden = true;
+  document.getElementById("sync-code").value = "";
+  document.getElementById("sync-left").textContent = t("Preparing…");
+  syncDialog.showModal();
+};
+async function cancelPairing() {
+  closePairing();
+  await api("sync_pair_cancel");
+}
+document.getElementById("sync-cancel").onclick = cancelPairing;
+syncDialog.addEventListener("cancel", e => { e.preventDefault(); cancelPairing(); });
+document.getElementById("sync-copy").onclick = () => {
+  const text = document.getElementById("sync-code");
+  text.select();
+  document.execCommand("copy");
+  document.getElementById("sync-copy").textContent = t("Copied");
+  setTimeout(() => { document.getElementById("sync-copy").textContent = t("Copy"); }, 1500);
+};
+async function pairWithCode() {
+  const input = document.getElementById("sync-code-in");
+  if (!input.value.trim()) return;
+  syncNotice = "";
+  try { await api("sync_pair_with", { code: input.value }); input.value = ""; }
+  catch (e) { syncNotice = e.message; }
+  loadSync();
+}
+document.getElementById("sync-pair").onclick = pairWithCode;
+document.getElementById("sync-code-in").addEventListener("keydown", e => { if (e.key === "Enter") pairWithCode(); });
+for (const input of document.querySelectorAll("[data-sync]")) {
+  input.addEventListener("change", async () => {
+    const chosen = {};
+    for (const i of document.querySelectorAll("[data-sync]")) chosen[i.dataset.sync] = i.checked;
+    try { await api("sync_collections", chosen); } catch (e) { syncNotice = e.message; }
+    input.blur();
+  });
+}
+document.getElementById("sync-now").onclick = () => api("sync_now").catch(e => syncMessage(e.message));
+// Another device changed a setting shown here.
+window.ferriteSync = async what => {
+  if (!what.settings) return;
+  loadLook();
+  settings = (await api("settings_get")).settings;
+  showValues();
+  for (const b of document.getElementById("colors").children) b.setAttribute("aria-checked", String(b.dataset.color === settings.color_theme));
+  renderExceptions();
+};
 document.getElementById("pass-refresh").onclick = () => loadPass(true);
 for (const input of document.querySelectorAll("[data-key]")) {
   input.addEventListener("change", async () => {

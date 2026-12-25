@@ -103,6 +103,20 @@ nothing is lost. The other order would turn unapplied bookmarks into deletions o
   knows (all with that URL), keeps their folders, and adds new ones under `other`. Before its first merge it
   adds none, so that a page the computer has in a folder is not duplicated under `other`.
 
+## Desktop browser
+
+`app/src/browser/sync.rs` owns the service and `core/src/sync_data.rs` reads and applies the database. The engine
+holds its lock while it calls the host, so the host never waits for the UI thread (it has its own database
+connection, and reads open tabs and settings from a snapshot) and the UI thread never calls the engine (a worker
+thread does).
+
+- A synced history entry keeps its count and last visit but is one visit row here (the History page lists visits).
+  Deleting visits therefore lowers the count by the number removed.
+- The instance id the host reports is the database's random id plus the file's inode, so that a copy put back from a
+  backup also counts as another database.
+- Debug builds only: `FERRITE_SYNC_LOOPBACK=1` allows pairing over loopback and `FERRITE_SYNC_PORT` picks the port,
+  for two instances on one machine.
+
 ## Protocol
 
 After the handshake: messages of a 4-byte length and Noise frames, each message one JSON object.

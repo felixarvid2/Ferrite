@@ -24,7 +24,44 @@ clear.onclick = async () => {
     week: t("Clear browsing history from the last 7 days?"), month: t("Clear browsing history from the last 4 weeks?"),
     all: t("Clear browsing history from the all time?"),
   };
-  if (!confirm(questions[range.value])) return;
+  if (!confirm(questions[range.value] + (paired ? " " + t("It is also removed from your paired devices.") : ""))) return;
   await api("history_clear", { range: range.value }); load();
 };
 load();
+// Open tabs of the other devices (sync). Reached from the menu as #devices.
+let paired = false, shownDevices = "";
+const openDevices = new Set();
+async function loadDevices() {
+  let r;
+  try { r = await api("sync_state"); } catch (_) { return; }
+  paired = r.devices.length > 0;
+  const asked = location.hash === "#devices";
+  const list = r.tabs.filter(d => d.tabs.length);
+  devices.hidden = !(list.length || (asked && r.available));
+  const now = JSON.stringify([list, paired]);
+  if (now === shownDevices) return;
+  if (!shownDevices && asked && list.length) openDevices.add(list[0].id);
+  shownDevices = now;
+  const box = document.getElementById("device-list");
+  if (!list.length) {
+    box.replaceChildren(el("div", { class: "card" }, emptyState("globe", t("No tabs from other devices"), t("Open tabs on a paired device appear here."))));
+    return;
+  }
+  box.replaceChildren(...list.map(d => {
+    const card = el("details", { class: "card device" },
+      el("summary", { class: "row hoverable" }, el("div", { class: "grow title", text: d.name }),
+        el("span", { class: "muted", text: d.tabs.length === 1 ? t("{n} tab", { n: 1 }) : t("{n} tabs", { n: d.tabs.length }) })),
+      d.tabs.filter(tab => /^https?:/i.test(tab.url)).map(tab => {
+        const open = e => { e.preventDefault(); api("open_url", { url: tab.url, new_tab: true, background: e.ctrlKey || e.metaKey }); };
+        return el("div", { class: "row hoverable" }, favImg(tab.url),
+          el("div", { class: "grow" }, el("a", { href: tab.url, class: "title", text: tab.title || tab.url, onclick: open }), el("div", { class: "sub", text: tab.url })));
+      }));
+    card.open = openDevices.has(d.id);
+    card.addEventListener("toggle", () => { if (card.open) openDevices.add(d.id); else openDevices.delete(d.id); });
+    return card;
+  }));
+}
+loadDevices();
+setInterval(() => { if (!document.hidden) loadDevices(); }, 2000);
+window.addEventListener("hashchange", () => { shownDevices = ""; loadDevices(); });
+window.ferriteSync = what => { if (what.settings) loadLook(); if (what.history) load(); };

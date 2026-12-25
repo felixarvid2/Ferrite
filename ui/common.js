@@ -143,6 +143,9 @@ loadLook();
 // Each internal host is its own origin, so `storage` does not reach the others:
 // they re-read the settings when their tab is shown again.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadLook(); });
+// Sync calls this when another device changed something (`what` says what);
+// pages that show such data replace it with their own.
+window.ferriteSync = what => { if (what.settings) loadLook(); };
 
 // Ferrite's field-line motif, shared by internal pages: a faint band of
 // magnetic field lines behind the page header (the New Tab page draws a

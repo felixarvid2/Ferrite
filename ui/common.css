@@ -174,3 +174,17 @@ label { display: inline-flex; align-items: center; cursor: pointer; }
 
 :root[data-theme="light"] input[type=checkbox]:checked {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E"); }
+
+/* Sync: the pairing dialog, and the devices on the History page. */
+.sync-dialog { width: 340px; max-width: 92vw; padding: 20px; background: var(--bg2); color: var(--fg); border: 1px solid var(--card-border); border-radius: var(--radius); text-align: center; }
+.sync-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.sync-dialog h3 { margin: 0 0 6px; }
+.sync-dialog .desc { color: var(--fg2); font-size: 12px; margin: 0 0 12px; line-height: 1.45; }
+.sync-dialog .qr { width: 264px; height: 264px; margin: 0 auto 12px; background: #fff; border-radius: 6px; overflow: hidden; }
+.sync-dialog .qr img { display: block; }
+.sync-dialog .code { display: flex; gap: 8px; margin-bottom: 10px; }
+.sync-dialog .code input { flex: 1; min-width: 0; font-size: 12px; }
+#sync-devices .row:last-child { border-bottom: 1px solid var(--card-border); }
+#devices { margin-bottom: 24px; }
+details.device summary { cursor: pointer; }
+

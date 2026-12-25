@@ -630,6 +630,7 @@ wrap_load_handler! {
                     if let Err(err) = s.db.record_visit(&url, &title, ferrite_core::now_ms()) {
                         tracing::warn!("recording history failed: {err:#}");
                     }
+                    super::sync::changed(s);
                 }
                 let secure = s
                     .tabs

@@ -90,7 +90,7 @@ const EXTENSIONS_ITEM: i32 = 20;
 /// Menu id of the AI agent's panel (only where there is an agent).
 const AGENT_ITEM: i32 = 19;
 
-const WORKSPACES_ITEM: i32 = 21;
+const WORKSPACES_ITEM: i32 = 23;
 const NEW_GROUP: i32 = 120;
 const LEAVE_GROUP: i32 = 121;
 const ADD_GROUP_MENU: i32 = 122;
@@ -110,6 +110,61 @@ const WORKSPACE_SWITCH: i32 = 100_000;
 /// the counter of all ids, which stays far below the gap between these.
 const ADD_TO_GROUP: i32 = 1_000_000;
 const MOVE_TO: i32 = 1_000_000_000;
+
+/// Menu id of "Tabs from other devices" (only with a paired device).
+const DEVICES_ITEM: i32 = 22;
+const SEND_MENU: i32 = 124;
+/// The first device in "Send to device"; the others follow.
+const SEND_TO: i32 = 600;
+
+/// Add an entry whose label may carry its shortcut after a tab character. The
+/// menu only shows the shortcut (in its own column); the keys are handled in
+/// `keyboard`.
+fn add_entry(model: &MenuModel, id: i32, label: &str) {
+    let (text, shortcut) = label.split_once('\t').unwrap_or((label, ""));
+    model.add_item(id, Some(&cef_str(text)));
+    if let Some(k) = Shortcut::parse(shortcut) {
+        model.set_accelerator(id, k.key, k.shift as i32, k.ctrl as i32, 0);
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Shortcut {
+    /// Windows virtual key code.
+    key: i32,
+    ctrl: bool,
+    shift: bool,
+}
+
+impl Shortcut {
+    fn parse(text: &str) -> Option<Shortcut> {
+        let (ctrl, rest) = match text.strip_prefix("Ctrl+") {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        let (shift, name) = match rest.strip_prefix("Shift+") {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let key = match name {
+            "+" => 0xBB,
+            "-" => 0xBD,
+            _ => match name.strip_prefix('F').and_then(|n| n.parse::<i32>().ok()) {
+                Some(n @ 1..=12) => 0x6F + n,
+                Some(_) => return None,
+                None => {
+                    let mut chars = name.chars();
+                    let c = chars.next().filter(char::is_ascii_alphanumeric)?;
+                    if chars.next().is_some() {
+                        return None;
+                    }
+                    c.to_ascii_uppercase() as i32
+                }
+            },
+        };
+        Some(Shortcut { key, ctrl, shift })
+    }
+}
 
 /// Menu id of the "Update available" item (opens the release page).
 const UPDATE_ITEM: i32 = 18;
@@ -143,7 +198,11 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
             READER_ITEM => w.active.is_some_and(|t| super::reader::offered(s, t)),
             _ => true,
         } {
-            model.add_item(*id, Some(&cef_str(item_label(label))));
+            add_entry(&model, *id, item_label(label));
+        }
+        // Below "History".
+        if *id == 4 && super::sync::has_devices(s, win) {
+            model.add_item(DEVICES_ITEM, Some(&cef_str(tr("Tabs from other devices"))));
         }
         // Below the bookmarks entries.
         if *id == 6 && super::workspaces::offered(w.private, w.ai.is_some()) {
@@ -154,7 +213,9 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
         }
     }
     if s.settings.show_bookmarks_bar {
-        model.set_label(7, Some(&cef_str(tr("Hide bookmarks bar\tCtrl+Shift+B"))));
+        let label = tr("Hide bookmarks bar\tCtrl+Shift+B");
+        let label = label.split('\t').next().unwrap_or(label);
+        model.set_label(7, Some(&cef_str(label)));
     }
     // (x, y) is relative to the UI view; menus take screen coordinates.
     let mut point = Point { x, y };
@@ -183,6 +244,11 @@ wrap_menu_model_delegate! {
                         super::tabs::new_tab(s, win, &url, super::tabs::NewTab::foreground());
                     });
                 }
+                return;
+            }
+            if command_id == DEVICES_ITEM {
+                let win = self.win;
+                later(move |s| commands::open_internal(s, win, "ferrite://history/#devices"));
                 return;
             }
             let Some(command) = ITEMS.iter().find(|(id, _, _)| *id == command_id).and_then(|(_, _, c)| *c) else {
@@ -362,7 +428,12 @@ pub fn show_tab_menu(
         return;
     };
     let pinned = s.tabs.get(&tab).is_some_and(|t| t.pinned);
-    let mut delegate = TabMenuDelegate::new(win, tab);
+    let targets = match s.tabs.get(&tab) {
+        Some(t) => super::sync::targets(s, win, &t.url),
+        None => Vec::new(),
+    };
+    let ids = targets.iter().map(|(id, _)| id.clone()).collect();
+    let mut delegate = TabMenuDelegate::new(win, tab, ids);
     let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
         return;
     };
@@ -379,6 +450,14 @@ pub fn show_tab_menu(
         }
     }
     model.set_enabled(107, (!w.closed_tabs.is_empty()) as i32);
+    if !targets.is_empty() {
+        model.add_separator();
+        if let Some(sub) = model.add_sub_menu(SEND_MENU, Some(&cef_str(tr("Send to device")))) {
+            for (id, (_, name)) in (SEND_TO..).zip(&targets) {
+                sub.add_item(id, Some(&cef_str(&name.replace('&', "&&"))));
+            }
+        }
+    }
     organise_items(s, w, tab, &model);
     // "Let AI control this tab" only while AI control is on and the tab can
     // be handed over; a controlled tab offers to take it back.
@@ -666,11 +745,17 @@ wrap_menu_model_delegate! {
     struct TabMenuDelegate {
         win: WinId,
         tab: super::TabId,
+        devices: Vec<String>,
     }
 
     impl MenuModelDelegate {
         fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
             let (win, tab) = (self.win, self.tab);
+            let device = usize::try_from(command_id - SEND_TO).ok();
+            if let Some(to) = device.and_then(|i| self.devices.get(i)).cloned() {
+                later(move |s| super::sync::send_tab(s, tab, &to));
+                return;
+            }
             later(move |s| tab_menu_command(s, win, tab, command_id));
         }
     }
@@ -772,5 +857,35 @@ mod tests {
         for label in entries.chain(TAB_ITEMS.iter().map(|(_, label)| label)) {
             assert_eq!(item_label(label), *label);
         }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn every_shortcut_of_the_menu_is_understood() {
+        for (_, label, _) in ITEMS {
+            if let Some((_, shortcut)) = label.split_once('\t') {
+                assert!(Shortcut::parse(shortcut).is_some(), "{shortcut}");
+            }
+        }
+        let parse = |s| Shortcut::parse(s).map(|k| (k.key, k.ctrl, k.shift));
+        assert_eq!(parse("Ctrl+Shift+N"), Some((0x4E, true, true)));
+        assert_eq!(parse("Ctrl++"), Some((0xBB, true, false)));
+        assert_eq!(parse("F11"), Some((0x7A, false, false)));
+        assert_eq!(parse(""), None);
+        assert_eq!(parse("Ctrl+Left"), None);
+    }
+
+    #[test]
+    fn no_id_is_used_twice_in_the_main_menu() {
+        let mut ids: Vec<i32> = ITEMS.iter().map(|i| i.0).filter(|i| *i != 0).collect();
+        ids.extend([WORKSPACES_ITEM, DEVICES_ITEM, UPDATE_ITEM]);
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n);
     }
 }

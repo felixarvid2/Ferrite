@@ -32,6 +32,7 @@ pub mod scheme;
 pub mod session;
 pub mod spellcheck;
 pub mod suggest;
+pub mod sync;
 pub mod tabs;
 pub mod theme;
 pub mod updates;
@@ -296,6 +297,8 @@ pub struct State {
     pub zoom: zoom::Zoom,
     /// Reader view's look as chosen in a private window (never saved).
     pub private_reader: Option<ferrite_core::reader::Prefs>,
+    /// Paired devices (see `sync.rs`).
+    pub sync: sync::Devices,
 }
 
 thread_local! {
@@ -429,6 +432,7 @@ pub fn start() {
         passwords: passwords::Store::default(),
         zoom: zoom::Zoom::default(),
         private_reader: None,
+        sync: sync::Devices::default(),
     };
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
 
@@ -456,6 +460,7 @@ pub fn start() {
         session::restore_or_open(s, &launch);
         mcp::apply_settings(s);
         extensions::start(s);
+        sync::start(s);
     });
 }
 
@@ -515,6 +520,7 @@ pub fn relaunch(urls: Vec<String>, private: bool) {
 /// Called after the message loop ends, before `shutdown()`.
 pub fn before_shutdown() {
     mcp::shutdown();
+    sync::shutdown();
     with_state(|s| {
         s.downloads.cancel_all();
         session::mark_clean_exit(s);
@@ -607,6 +613,8 @@ impl State {
         for id in ids {
             self.mark_dirty(id);
         }
+        // Bookmarks are among what changes in all windows.
+        sync::changed(self);
     }
 
     fn flush_ui(&mut self) {
@@ -625,6 +633,7 @@ impl State {
         }
         extension_hub::host(self);
         extension_hub::tell_tabs(self);
+        sync::tabs_changed(self);
     }
 
     /// Call `window.ferrite.<method>(arg)` in the window's UI page.
@@ -654,6 +663,7 @@ impl State {
             with_state(|s| {
                 s.session_save_scheduled = false;
                 session::save(s, false);
+                sync::tabs_changed(s);
             });
         });
     }
@@ -662,6 +672,7 @@ impl State {
         if let Err(err) = self.settings.save(&self.paths.settings) {
             tracing::warn!("saving settings failed: {err:#}");
         }
+        sync::settings_changed(self);
     }
 
     /// Request context for new browsers (None = global/profile).

@@ -58,3 +58,4 @@ addbm.onclick = async () => {
 };
 let timer; q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(load, 150); });
 load();
+window.ferriteSync = what => { if (what.settings) loadLook(); if (what.bookmarks && !dragged) load(); };
