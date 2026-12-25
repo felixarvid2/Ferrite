@@ -3,6 +3,7 @@
 //! Chromium installs, runs and updates them. This reads its
 //! `extensions.settings` preference and the extensions' own manifests.
 
+use base64::Engine as _;
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 use url::Url;
@@ -18,6 +19,8 @@ const USER_LOCATIONS: &[i64] = &[
 /// Largest manifest or message file that is read.
 const MAX_FILE: u64 = 1024 * 1024;
 const MAX_NAME: usize = 60;
+/// Largest icon that is shown.
+const MAX_ICON: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extension {
@@ -28,6 +31,14 @@ pub struct Extension {
     pub popup: Option<String>,
     /// Settings page, relative to the extension.
     pub options: Option<String>,
+    pub version: String,
+    /// Tooltip of the toolbar button, if it is not the name.
+    pub title: Option<String>,
+    /// Picture of the toolbar button, as a `data:` address.
+    pub icon: Option<String>,
+    /// `activeTab`: may use the page where the user chooses it.
+    pub active_tab: bool,
+    pub scripting: bool,
 }
 
 /// Is this an extension's id (32 letters a-p)?
@@ -67,12 +78,24 @@ fn read(id: &str, entry: &Value, dir: &Path) -> Option<Extension> {
         .get("options_ui")
         .and_then(|o| o.get("page"))
         .or_else(|| manifest.get("options_page"));
+    let has = |permission: &str| {
+        let list = manifest.get("permissions").and_then(Value::as_array);
+        list.is_some_and(|l| l.iter().any(|v| v.as_str() == Some(permission)))
+    };
     Some(Extension {
         id: id.to_string(),
         name: name(&manifest, &root).unwrap_or_else(|| id.to_string()),
         enabled: is_enabled(entry),
         popup: page(action.and_then(|a| a.get("default_popup"))),
         options: page(options),
+        version: entry_version(&manifest),
+        title: action
+            .and_then(|a| a.get("default_title")?.as_str())
+            .and_then(|t| text(t, &manifest, &root)),
+        icon: icon(action.and_then(|a| a.get("default_icon")), &root)
+            .or_else(|| icon(manifest.get("icons"), &root)),
+        active_tab: has("activeTab"),
+        scripting: has("scripting"),
     })
 }
 
@@ -100,9 +123,61 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
 
+fn entry_version(manifest: &Value) -> String {
+    let version = manifest.get("version").and_then(Value::as_str);
+    version.unwrap_or("").chars().take(40).collect()
+}
+
+/// The picture nearest above 32 pixels, from a path or a table of sizes.
+fn icon(icons: Option<&Value>, root: &Path) -> Option<String> {
+    let path = match icons? {
+        Value::String(path) => path.as_str(),
+        Value::Object(sizes) => {
+            let mut sizes: Vec<(u32, &str)> = sizes
+                .iter()
+                .filter_map(|(size, path)| Some((size.parse().ok()?, path.as_str()?)))
+                .collect();
+            sizes.sort_unstable();
+            let fits = sizes.iter().find(|(size, _)| *size >= 32);
+            fits.or(sizes.last())?.1
+        }
+        _ => return None,
+    };
+    let file = Path::new(path.trim_start_matches('/'));
+    if !file
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+    {
+        return None;
+    }
+    let kind = match file.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => "png",
+        "jpg" | "jpeg" => "jpeg",
+        "gif" => "gif",
+        "webp" => "webp",
+        "svg" => "svg+xml",
+        "ico" => "x-icon",
+        _ => return None,
+    };
+    // Links may lead out of the extension.
+    let (root, file) = (
+        root.canonicalize().ok()?,
+        root.join(file).canonicalize().ok()?,
+    );
+    let meta = std::fs::metadata(&file).ok()?;
+    if !file.starts_with(&root) || !meta.is_file() || meta.len() > MAX_ICON {
+        return None;
+    }
+    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).ok()?);
+    Some(format!("data:image/{kind};base64,{data}"))
+}
+
 fn name(manifest: &Value, root: &Path) -> Option<String> {
-    let raw = manifest.get("name")?.as_str()?;
-    let name = match raw
+    text(manifest.get("name")?.as_str()?, manifest, root)
+}
+
+fn text(raw: &str, manifest: &Value, root: &Path) -> Option<String> {
+    let text = match raw
         .strip_prefix("__MSG_")
         .and_then(|k| k.strip_suffix("__"))
     {
@@ -110,13 +185,13 @@ fn name(manifest: &Value, root: &Path) -> Option<String> {
         Some(key) => message(manifest, root, key)?,
     };
     // It is shown in a menu, where a tab starts the shortcut and & a mnemonic.
-    let name: String = name
+    let text: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(MAX_NAME)
         .collect();
-    let name = name.trim().to_string();
-    (!name.is_empty()).then_some(name)
+    let text = text.trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// A text from the extension's default language.
@@ -179,12 +254,16 @@ mod tests {
             dir,
             "a/1_0/manifest.json",
             json!({"name": "Dark\tReader", "action": {"default_popup": "/ui/popup.html"},
-                   "options_ui": {"page": "ui/options.html"}}),
+                   "options_ui": {"page": "ui/options.html"}, "version": "1.2",
+                   "permissions": ["activeTab", "scripting"],
+                   "icons": {"16": "i/16.png", "48": "i/48.png", "128": "i/128.png"}}),
         );
+        std::fs::create_dir_all(dir.join("a/1_0/i")).unwrap();
+        std::fs::write(dir.join("a/1_0/i/48.png"), "x").unwrap();
         write(
             dir,
             "b/manifest.json",
-            json!({"name": "__MSG_appName__", "default_locale": "en", "options_page": "o.html"}),
+            json!({"action": {"default_title": "__MSG_appName__"}, "name": "__MSG_appName__", "default_locale": "en", "options_page": "o.html"}),
         );
         write(
             dir,
@@ -216,6 +295,11 @@ mod tests {
                     enabled: false,
                     popup: None,
                     options: Some("o.html".into()),
+                    version: String::new(),
+                    title: Some("Blocker".into()),
+                    icon: None,
+                    active_tab: false,
+                    scripting: false,
                 },
                 Extension {
                     id: A.into(),
@@ -223,6 +307,11 @@ mod tests {
                     enabled: true,
                     popup: Some("ui/popup.html".into()),
                     options: Some("ui/options.html".into()),
+                    version: "1.2".into(),
+                    title: None,
+                    icon: Some("data:image/png;base64,eA==".into()),
+                    active_tab: true,
+                    scripting: true,
                 },
             ]
         );
@@ -238,6 +327,32 @@ mod tests {
         assert_eq!(page_path("//"), None);
         let up = json!({"default_locale": "../.."});
         assert_eq!(message(&up, Path::new("/"), "x"), None);
+    }
+
+    #[test]
+    fn icons_stay_inside_the_extension() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("e");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(tmp.path().join("secret.png"), "s").unwrap();
+        std::fs::write(root.join("a.png"), "x").unwrap();
+        std::fs::write(root.join("big.png"), vec![0; MAX_ICON as usize + 1]).unwrap();
+        std::fs::write(root.join("a.html"), "x").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.path().join("secret.png"), root.join("l.png")).unwrap();
+        let get = |v: Value| icon(Some(&v), &root);
+        assert!(get(json!("/a.png")).is_some());
+        assert!(get(json!({"16": "a.png"})).is_some());
+        for bad in [
+            "../secret.png",
+            "l.png",
+            "big.png",
+            "a.html",
+            "gone.png",
+            "",
+        ] {
+            assert_eq!(get(json!(bad)), None, "{bad}");
+        }
     }
 
     #[test]

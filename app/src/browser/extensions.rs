@@ -8,13 +8,10 @@
 //! - **The list** for the toolbar button, read from the preference
 //!   `extensions.settings` ([`refresh`]).
 //! - **The popup** of an extension, a browser of its own above the page
-//!   ([`open_popup`]). Alloy tabs are in no Chrome window, so Chromium answers
-//!   "no tab" when an extension asks for the active one. `extension_shim.js`
-//!   answers instead, in the popup and, while it is open, in the extension's
-//!   background worker. It gets there over DevTools: the popup's browser first
-//!   shows the extension's manifest, attaches to the worker, and then loads
-//!   the real page. CEF does not say which id Chromium gives a tab, so that
-//!   manifest page is also used to find it ([`find_tab`]).
+//!   ([`open_popup`]). It first shows the extension's manifest, gets
+//!   `extension_shim.js` over DevTools, and then loads the real page.
+//! - **The connection to the background workers**: `extension_hub.rs`, which
+//!   also has the buttons, badges, menu entries and clicks.
 //! - **The window "Extensions"** ([`open_manager`]): Chromium's own
 //!   `chrome://extensions`, where they are turned off and removed. It needs a
 //!   Chrome-style view, so it is a window of its own, and can show nothing else.
@@ -22,9 +19,11 @@
 //! An extension's page is not trusted: it can open web pages and its own pages
 //! in tabs ([`may_open`]), and reaches neither `ferrite://` nor the JSON API.
 
-use super::{cdp, later, next_id, scheme, tabs, window, BrowserRef, State, TabId, WinId};
+use super::extension_hub as hub;
+use super::{cdp, later, next_id, tabs, window, BrowserRef, State, TabId, WinId};
 use crate::engine::{self, cef_str, from_userfree};
 use cef::*;
+use ferrite_core::extension_ui::Menus;
 use ferrite_core::extensions::{installed, is_page_of, may_open, page_url, Extension};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
@@ -33,10 +32,8 @@ use std::collections::HashMap;
 pub const MANAGER_URL: &str = "chrome://extensions/";
 pub const STORE_URL: &str = "https://chromewebstore.google.com/category/extensions";
 
-const SHIM: &str = include_str!("extension_shim.js");
-/// What the shim calls to open a tab.
-const BINDING: &str = "__ferriteOpen";
-const SHIM_OFF: &str = "{const s=globalThis[Symbol.for('ferrite.extension')];if(s)s.on=false}";
+/// What the shim calls.
+const BINDING: &str = "__ferrite";
 
 // Chromium's limits for a popup.
 const MIN_SIZE: Size = Size {
@@ -47,43 +44,21 @@ const MAX_SIZE: Size = Size {
     width: 800,
     height: 600,
 };
-/// The tabs created before this page: their ids, and which of them are muted.
-/// Every extension may see that much. Ids are handed out one after another.
-const TABS_BEFORE: &str = "(async () => {
-  const me = (await chrome.tabs.getCurrent()).id, all = [], muted = [];
-  await Promise.all(Array.from({ length: 3000 }, (_, i) => chrome.tabs.get(me - 1 - i).then(t => {
-    all.push(t.id);
-    if (t.mutedInfo && t.mutedInfo.muted) muted.push(t.id);
-  }, () => {})));
-  return { me, all, muted };
-})()";
-const OWN_ID: &str = "chrome.tabs.getCurrent().then(t => ({ me: t.id }))";
-const MUTED_OF: &str = "(async ids => {
-  const muted = [];
-  await Promise.all(ids.map(i => chrome.tabs.get(i).then(t => {
-    if (t.mutedInfo && t.mutedInfo.muted) muted.push(i);
-  }, () => {})));
-  return muted;
-})";
-/// Largest DevTools message looked at.
-const MAX_MESSAGE: usize = 256 * 1024;
-
 /// What [`State`] keeps about extensions.
 #[derive(Default)]
 pub struct Extensions {
     pub list: Vec<Extension>,
-    observer: Option<Registration>,
+    observers: Vec<Registration>,
     popup: Option<Popup>,
     /// Popups on their way out, until their browser has closed.
     closing: Vec<Popup>,
     manager: Option<Window>,
+    pub hub: hub::Hub,
 }
 
 struct Popup {
     serial: u32,
     win: WinId,
-    /// The tab it is about, unless that is one of Ferrite's own pages.
-    tab: Option<TabId>,
     browser: Option<Browser>,
     overlay: OverlayController,
     /// Where it hangs: the right end and the top, in the window.
@@ -95,14 +70,7 @@ struct Popup {
 struct Link {
     extension: String,
     popup_url: String,
-    options: Option<String>,
-    /// The id that the popup itself has as a "tab".
-    own_id: Option<i64>,
-    /// The shim with its arguments, once the tab's id is known.
-    script: String,
     started: bool,
-    /// The background worker, if it runs.
-    workers: Vec<String>,
 }
 
 thread_local! {
@@ -115,7 +83,7 @@ pub fn offered(private: bool, ai: bool) -> bool {
     !ferrite_mcp::edition::MCP_EDITION && !private && !ai
 }
 
-fn has_extensions(s: &State, win: WinId) -> bool {
+pub fn has_extensions(s: &State, win: WinId) -> bool {
     s.windows
         .get(&win)
         .is_some_and(|w| !w.closing && offered(w.private, w.ai.is_some()))
@@ -127,13 +95,16 @@ pub fn start(s: &mut State) {
     if ferrite_mcp::edition::MCP_EDITION {
         return;
     }
+    s.extensions.hub.menus = Menus::load(&s.paths.extension_menus);
     refresh(s);
     let Some(context) = request_context_get_global_context() else {
         return;
     };
-    let mut observer = Changed::new();
-    s.extensions.observer =
-        context.add_preference_observer(Some(&cef_str("extensions.settings")), Some(&mut observer));
+    for name in ["extensions.settings", "extensions.commands"] {
+        let mut observer = Changed::new();
+        let kept = context.add_preference_observer(Some(&cef_str(name)), Some(&mut observer));
+        s.extensions.observers.extend(kept);
+    }
 }
 
 wrap_preference_observer! {
@@ -152,7 +123,9 @@ wrap_preference_observer! {
     }
 }
 
-fn refresh(s: &mut State) {
+pub fn refresh(s: &mut State) {
+    let commands = read_preference("extensions.commands").unwrap_or_default();
+    hub::set_shortcuts(ferrite_core::extension_ui::shortcuts(&commands));
     let list = read_list(s).unwrap_or_default();
     if list == s.extensions.list {
         return;
@@ -169,21 +142,51 @@ fn refresh(s: &mut State) {
     if gone {
         close_popup(s);
     }
+    hub::list_changed(s);
     s.mark_all_dirty();
 }
 
-fn read_list(s: &State) -> Option<Vec<Extension>> {
+fn read_preference(name: &str) -> Option<Value> {
     let context = request_context_get_global_context()?;
-    let mut value = context.preference(Some(&cef_str("extensions.settings")))?;
+    let mut value = context.preference(Some(&cef_str(name)))?;
     let text = from_userfree(&write_json(Some(&mut value), JsonWriterOptions::default()));
-    let settings: Value = serde_json::from_str(&text).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn find<'a>(s: &'a State, id: &str) -> Option<&'a Extension> {
+    s.extensions.list.iter().find(|e| e.id == id)
+}
+
+fn read_list(s: &State) -> Option<Vec<Extension>> {
     Some(installed(
-        &settings,
+        &read_preference("extensions.settings")?,
         &s.paths.cef_cache.join("Default/Extensions"),
     ))
 }
 
 // ------------------------------------------------------------ the popup ----
+
+/// The address of the popup that a click shows with this tab in front.
+pub fn popup_page(s: &State, id: &str, tab: Option<TabId>) -> Option<String> {
+    let extension = find(s, id)?;
+    let number = tab
+        .and_then(|t| s.tabs.get(&t)?.browser.as_ref())
+        .and_then(|b| hub::number_of(b.identifier()));
+    let look = s.extensions.hub.buttons.get(id).map(|b| b.look(number));
+    let url = match look.and_then(|l| l.popup) {
+        Some(url) => url, // empty: it wants the click itself
+        None => page_url(id, extension.popup.as_ref()?),
+    };
+    is_page_of(&url, id).then_some(url)
+}
+
+/// Where a popup hangs that was not opened with the mouse, in the toolbar page.
+pub fn default_corner(s: &State, win: WinId) -> (i32, i32) {
+    let w = s.windows.get(&win);
+    let bounds = w.map(|w| w.ui_view.bounds());
+    let height = w.map_or(0, |w| w.ui_height.get());
+    (bounds.map_or(0, |b| b.width) - 48, height.min(90))
+}
 
 /// Open the popup of an extension with its right upper corner at (x, y) of the
 /// window's toolbar.
@@ -192,25 +195,15 @@ pub fn open_popup(s: &mut State, win: WinId, id: &str, x: i32, y: i32) {
     if !has_extensions(s, win) {
         return;
     }
-    let found = s.extensions.list.iter().find(|e| e.id == id && e.enabled);
-    let Some((extension, page)) = found.and_then(|e| Some((e.clone(), e.popup.clone()?))) else {
+    let tab = s.active_tab(win);
+    let extension = find(s, id).filter(|e| e.enabled).cloned();
+    let (Some(extension), Some(popup_url)) = (extension, popup_page(s, id, tab)) else {
         return;
     };
-    let popup_url = page_url(&extension.id, &page);
-    if !is_page_of(&popup_url, &extension.id) {
-        return;
-    }
-    let tab = s
-        .active_tab(win)
-        .filter(|t| s.tabs.get(t).is_some_and(|t| !scheme::is_internal(&t.url)));
     let link = Link {
-        own_id: None,
-        script: String::new(),
-        options: extension.options.clone(),
         extension: extension.id.clone(),
         popup_url,
         started: false,
-        workers: Vec::new(),
     };
 
     let Some(w) = s.windows.get(&win) else { return };
@@ -242,7 +235,6 @@ pub fn open_popup(s: &mut State, win: WinId, id: &str, x: i32, y: i32) {
     s.extensions.popup = Some(Popup {
         serial,
         win,
-        tab,
         browser: None,
         overlay,
         corner: (corner.x, corner.y),
@@ -312,7 +304,7 @@ pub fn loaded(s: &mut State, browser_id: i32) {
     let Some(popup) = open_one(s, browser_id) else {
         return;
     };
-    let (tab, Some(browser)) = (popup.tab, popup.browser.clone()) else {
+    let Some(browser) = popup.browser.clone() else {
         return;
     };
     let first = LINKS.with(|l| {
@@ -327,136 +319,62 @@ pub fn loaded(s: &mut State, browser_id: i32) {
         }
         return;
     }
-    match tab {
-        Some(tab) if s.tabs.get(&tab).is_some_and(|t| t.chrome_id.is_none()) => {
-            find_tab(s, browser_id, tab)
-        }
-        _ => ask(s, browser_id, OWN_ID.into(), move |s, answer| {
-            keep_own_id(browser_id, answer.as_ref());
-            prepare(s, browser_id);
-        }),
-    }
+    prepare(s, browser_id);
 }
 
-fn keep_own_id(browser_id: i32, answer: Option<&Value>) {
-    LINKS.with(|l| {
-        if let Some(link) = l.borrow_mut().get_mut(&browser_id) {
-            link.own_id = answer.and_then(|a| a.get("me")?.as_i64());
-        }
-    });
-}
-
-/// Run a script in the page with the manifest and go on with its answer.
-fn ask(
-    s: &mut State,
-    browser_id: i32,
-    script: String,
-    then: impl FnOnce(&mut State, Option<Value>) + 'static,
-) {
-    let Some(mut browser) = open_one(s, browser_id).and_then(|p| p.browser.clone()) else {
-        return;
-    };
-    let params = json!({ "expression": script, "awaitPromise": true, "returnByValue": true });
-    let reply = |_: Option<&mut Browser>, answer: cdp::CdpResult| {
-        let value = answer
-            .ok()
-            .and_then(|v| v.pointer("/result/value").cloned());
-        later(move |s| then(s, value));
-    };
-    if cdp::request(
-        &mut browser,
-        "Runtime.evaluate",
-        params,
-        2000,
-        Box::new(reply),
-    )
-    .is_none()
-    {
-        tracing::warn!("could not ask an extension's page");
-    }
-}
-
-/// Find the tab's id by a sign that Ferrite can give and every extension can
-/// see: the one that becomes muted for a moment. (An address would not do:
-/// two tabs can show the same, and not every extension may see it.)
-fn find_tab(s: &mut State, browser_id: i32, tab: TabId) {
-    ask(s, browser_id, TABS_BEFORE.into(), move |s, before| {
-        let ids = |v: Option<&Value>| -> Vec<i64> {
-            let list = v.and_then(Value::as_array);
-            list.into_iter()
-                .flatten()
-                .filter_map(Value::as_i64)
-                .collect()
-        };
-        keep_own_id(browser_id, before.as_ref());
-        let muted = ids(before.as_ref().and_then(|b| b.get("muted")));
-        let mut open = ids(before.as_ref().and_then(|b| b.get("all")));
-        open.retain(|id| !muted.contains(id));
-        let host = s.tabs.get(&tab).and_then(|t| t.host());
-        let Some(host) = host.filter(|h| h.is_audio_muted() == 0) else {
-            return prepare(s, browser_id);
-        };
-        host.set_audio_muted(1);
-        // Also if the popup is gone before the answer.
-        let unmute = move || host.set_audio_muted(0);
-        engine::post_local_delayed(300, unmute.clone());
-        let script = format!("{MUTED_OF}({})", json!(open));
-        ask(s, browser_id, script, move |s, now| {
-            unmute();
-            if let ([id], Some(t)) = (ids(now.as_ref()).as_slice(), s.tabs.get_mut(&tab)) {
-                t.chrome_id = Some(*id);
-            } else {
-                tracing::warn!("could not tell the extension which tab is active");
-            }
-            prepare(s, browser_id);
-        });
-    });
-}
-
-/// Set the shim up in the popup's browser and the worker, then load the popup.
+/// Set the shim up in the popup's browser, then load the popup.
 fn prepare(s: &mut State, browser_id: i32) {
-    let Some(popup) = open_one(s, browser_id) else {
+    let extension = popup_extension(browser_id).and_then(|e| find(s, &e).cloned());
+    let (Some(extension), Some(mut browser)) = (extension, popup_browser(s, browser_id)) else {
         return;
     };
-    let (tab, Some(mut browser)) = (popup.tab, popup.browser.clone()) else {
-        return;
-    };
-    let id = tab.and_then(|t| s.tabs.get(&t)).and_then(|t| t.chrome_id);
-    let script = LINKS.with(|l| {
-        let mut links = l.borrow_mut();
-        let link = links.get_mut(&browser_id)?;
-        link.script = format!(
-            "{SHIM}({}, {}, {});",
-            json!(id),
-            json!(link.options),
-            json!(link.own_id)
-        );
-        Some(link.script.clone())
-    });
-    let Some(script) = script else { return };
+    let now = hub::popup_tabs(s, &extension.id);
+    let script = hub::shim(&extension, Some(hub::number_of(browser_id)), &now);
+    hub::popup_told(s, browser_id, now);
     cdp::send(&mut browser, "Runtime.enable", json!({}));
     cdp::send(
         &mut browser,
         "Runtime.addBinding",
         json!({ "name": BINDING }),
     );
-    cdp::send(
-        &mut browser,
-        "Page.addScriptToEvaluateOnNewDocument",
-        json!({ "source": script }),
-    );
     // The popup is loaded also if there is no answer.
     let reply = move |_: Option<&mut Browser>, answer: cdp::CdpResult| {
         if let Err(e) = answer {
-            tracing::warn!("could not reach the extension's worker: {e}");
+            tracing::warn!("could not prepare an extension's popup: {e}");
         }
         later(move |s| go(s, browser_id));
     };
-    let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true });
-    let method = "Target.setAutoAttach";
-    if cdp::request(&mut browser, method, attach, 2000, Box::new(reply)).is_none() {
+    let method = "Page.addScriptToEvaluateOnNewDocument";
+    let source = json!({ "source": script });
+    if cdp::request(&mut browser, method, source, 2000, Box::new(reply)).is_none() {
         go(s, browser_id);
     }
+}
+
+pub fn popup_browser(s: &State, browser_id: i32) -> Option<Browser> {
+    let browser = s.extensions.popup.as_ref()?.browser.clone()?;
+    (browser.identifier() == browser_id).then_some(browser)
+}
+
+/// The open popup: its browser and whose it is.
+pub fn open_popup_of(s: &State) -> Option<(i32, String)> {
+    let id = s.extensions.popup.as_ref()?.browser.as_ref()?.identifier();
+    Some((id, popup_extension(id)?))
+}
+
+/// Chromium's number for the open popup of this extension.
+pub fn popup_number(s: &State, extension: &str) -> Option<i64> {
+    let (browser, owner) = open_popup_of(s)?;
+    (owner == extension).then(|| hub::number_of(browser))?
+}
+
+pub fn popup_extension(browser_id: i32) -> Option<String> {
+    LINKS.with(|l| l.borrow().get(&browser_id).map(|l| l.extension.clone()))
+}
+
+/// Runs in CEF's callbacks.
+pub fn is_popup(browser_id: i32) -> bool {
+    LINKS.with(|l| l.borrow().contains_key(&browser_id))
 }
 
 fn go(s: &mut State, browser_id: i32) {
@@ -536,16 +454,8 @@ pub fn close_popup(s: &mut State) {
     };
     popup.overlay.set_visible(0);
     let serial = popup.serial;
-    if let Some(mut browser) = popup.browser.clone() {
-        // The worker lives on: it must not go on hearing about this tab.
-        let workers = LINKS.with(|l| {
-            l.borrow()
-                .get(&browser.identifier())
-                .map(|l| l.workers.clone())
-        });
-        for worker in workers.unwrap_or_default() {
-            evaluate(&mut browser, &worker, SHIM_OFF);
-        }
+    if let Some(browser) = &popup.browser {
+        hub::popup_gone(s, browser.identifier());
     }
     s.extensions.closing.push(popup);
     // After the message above.
@@ -582,6 +492,7 @@ pub fn detach(s: &mut State, browser_id: i32) {
 /// The browser is gone (UI thread, without the state).
 pub fn closed(browser_id: i32) {
     LINKS.with(|l| l.borrow_mut().remove(&browser_id));
+    hub::closed(browser_id);
 }
 
 /// The window has moved or changed size, and the popup's place with it.
@@ -597,6 +508,7 @@ pub fn window_changed(s: &mut State, win: WinId) {
 
 /// A window has been destroyed, and what hung in it.
 pub fn window_gone(s: &mut State, win: WinId) {
+    hub::window_gone(s, win);
     if s.extensions.popup.as_ref().is_some_and(|p| p.win == win) {
         s.extensions.popup = None;
     }
@@ -608,79 +520,7 @@ pub fn window_gone(s: &mut State, win: WinId) {
     }
 }
 
-// ------------------------------------------------------ over DevTools ----
-
-fn evaluate(browser: &mut Browser, session: &str, script: &str) {
-    let params = json!({ "expression": script, "silent": true });
-    cdp::send_to(browser, session, "Runtime.evaluate", params);
-}
-
-/// A raw DevTools message. True if it was for a popup's worker, which CEF's
-/// own parser does not know about. Runs in CEF's observer callback.
-pub fn on_message(browser: Option<&mut Browser>, message: &[u8]) -> bool {
-    let Some(browser) = browser else { return false };
-    let browser_id = browser.identifier();
-    let ours = LINKS.with(|l| l.borrow().contains_key(&browser_id));
-    if !ours || message.len() > MAX_MESSAGE {
-        return false;
-    }
-    let Ok(message) = serde_json::from_slice::<Value>(message) else {
-        return false;
-    };
-    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
-    let params = message.get("params").unwrap_or(&Value::Null);
-    match message.get("method").and_then(Value::as_str) {
-        Some("Target.attachedToTarget") => {
-            let Some(session) = text(params, "sessionId") else {
-                return true;
-            };
-            let target = params.get("targetInfo").unwrap_or(&Value::Null);
-            let script = LINKS.with(|l| {
-                let mut links = l.borrow_mut();
-                let link = links.get_mut(&browser_id)?;
-                let own = target.get("type").and_then(Value::as_str) == Some("service_worker")
-                    && is_page_of(&text(target, "url")?, &link.extension);
-                own.then(|| {
-                    link.workers.push(session.clone());
-                    link.script.clone()
-                })
-            });
-            if let Some(script) = &script {
-                let binding = json!({ "name": BINDING });
-                cdp::send_to(browser, &session, "Runtime.enable", json!({}));
-                cdp::send_to(browser, &session, "Runtime.addBinding", binding);
-                evaluate(browser, &session, script);
-            }
-            let run = "Runtime.runIfWaitingForDebugger";
-            cdp::send_to(browser, &session, run, json!({}));
-            if let Some(script) = &script {
-                // A worker that had not started may have had no `chrome` yet.
-                evaluate(browser, &session, script);
-            }
-            true
-        }
-        Some("Target.detachedFromTarget") => {
-            let session = text(params, "sessionId");
-            LINKS.with(|l| {
-                if let Some(link) = l.borrow_mut().get_mut(&browser_id) {
-                    link.workers.retain(|w| Some(w) != session.as_ref());
-                }
-            });
-            true
-        }
-        Some("Runtime.bindingCalled") => {
-            if text(params, "name").as_deref() == Some(BINDING) {
-                if let Some(url) = text(params, "payload") {
-                    later(move |s| open_link(s, browser_id, &url));
-                }
-            }
-            true
-        }
-        _ => message.get("sessionId").is_some(),
-    }
-}
-
-/// The popup, or its worker, wants to show a page: it gets a tab.
+/// A link in the popup: it gets a tab.
 pub fn open_link(s: &mut State, browser_id: i32, url: &str) {
     let extension = LINKS.with(|l| l.borrow().get(&browser_id).map(|l| l.extension.clone()));
     let Some(win) = open_one(s, browser_id).map(|p| p.win) else {

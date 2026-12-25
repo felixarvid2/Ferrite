@@ -67,7 +67,6 @@ fn empty_tab(id: TabId, win: WinId, url: &str, opts: &NewTab) -> Tab {
         ai_who: opts.ai.unwrap_or_default(),
         ai_taken_back: false,
         from_ai: false,
-        chrome_id: None,
         load_seq: 0,
     }
 }
@@ -646,7 +645,6 @@ pub fn tab_slept(s: &mut State, tab: TabId) {
     if let Some(t) = s.tabs.get_mut(&tab) {
         t.browser = None;
         t.discarding = false;
-        t.chrome_id = None;
         t.loading = false;
     }
     super::mcp::sync_tab(s, tab);

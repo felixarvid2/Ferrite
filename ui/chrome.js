@@ -167,6 +167,7 @@ function renderNav() {
   }
   $("crashbar").hidden = !nav.crashed;
   $("extensions").hidden = !state.extensions;
+  if (!state.extensions) $("exts").replaceChildren();
   $("agent").hidden = state.agent == null;
   $("agent").classList.toggle("open", !!state.agent);
   $("agent").setAttribute("aria-pressed", String(!!state.agent));
@@ -273,6 +274,7 @@ function renderDownloads() {
 }
 
 window.ferrite = {
+  onExtensions: renderExtensions,
   onState(s) {
     state = s;
     document.documentElement.dataset.theme = s.theme === "light" ? "light"
@@ -321,6 +323,31 @@ $("home").onclick = () => cmd("home");
 $("star").onclick = () => api("toggle_bookmark").then(added => added != null && ferrite.toast(added ? "Bookmark added" : "Bookmark removed"));
 $("shield").onclick = () => { const r = $("shield").getBoundingClientRect(); api("blocking_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("pass").onclick = () => { const r = $("pass").getBoundingClientRect(); api("password_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
+// The buttons of Chrome extensions. Everything in them comes from extensions.
+function renderExtensions(list) {
+  const known = new Map([...$("exts").children].map(b => [b.dataset.id, b]));
+  $("exts").replaceChildren(...list.map(e => {
+    const b = known.get(e.id) || el("button", "tb ext");
+    const at = () => { const r = b.getBoundingClientRect(); return { id: e.id, x: Math.round(r.right), y: Math.round(r.bottom) }; };
+    b.dataset.id = e.id;
+    b.title = e.title;
+    b.setAttribute("aria-label", e.badge ? `${e.title} (${e.badge})` : e.title);
+    b.classList.toggle("off", e.off);
+    b.onclick = () => api("extension_click", at());
+    b.oncontextmenu = ev => { ev.preventDefault(); api("extension_menu", at()); };
+    const icon = e.icon ? el("img") : el("span", "letter", (e.name[0] || "•").toUpperCase());
+    if (e.icon) { icon.alt = ""; icon.src = e.icon; icon.draggable = false; }
+    const parts = [icon];
+    if (e.badge) {
+      const badge = el("span", "badge", e.badge), c = e.color || [90, 90, 90];
+      badge.style.background = `rgb(${c.map(Number).join(" ")})`;
+      badge.style.color = c[0] * .3 + c[1] * .59 + c[2] * .11 > 150 ? "#000" : "#fff";
+      parts.push(badge);
+    }
+    b.replaceChildren(...parts);
+    return b;
+  }));
+}
 $("extensions").onclick = () => { const r = $("extensions").getBoundingClientRect(); api("extensions_menu", { x: Math.round(r.right), y: Math.round(r.bottom) }); };
 $("agent").onclick = () => cmd("ask_agent");
 $("downloads").onclick = () => cmd("downloads");

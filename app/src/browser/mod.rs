@@ -14,6 +14,7 @@ pub mod commands;
 pub mod context_menu;
 pub mod downloads;
 pub mod drive;
+pub mod extension_hub;
 pub mod extensions;
 pub mod handlers;
 pub mod import;
@@ -95,9 +96,6 @@ pub struct Tab {
     /// A page the AI controlled opened it: no downloads, until the user takes
     /// it somewhere else.
     pub from_ai: bool,
-    /// The id that Chromium gives extensions for this tab, once it is known
-    /// (see `extensions.rs`).
-    pub chrome_id: Option<i64>,
     /// Counts loads started in this tab (the MCP tools wait on it).
     pub load_seq: u64,
 }
@@ -482,7 +480,10 @@ impl State {
             }
             let snapshot = api::window_snapshot(self, win);
             self.ui_call(win, "onState", &snapshot);
+            extension_hub::draw(self, win);
         }
+        extension_hub::host(self);
+        extension_hub::tell_tabs(self);
     }
 
     /// Call `window.ferrite.<method>(arg)` in the window's UI page.

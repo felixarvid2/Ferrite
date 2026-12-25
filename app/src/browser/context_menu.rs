@@ -2,9 +2,10 @@
 //! menu (back/forward/reload/print/view source, editing commands), so the
 //! everyday entries are added here.
 
-use super::{agent, later, tabs, window, with_state};
+use super::{agent, extension_hub, later, tabs, window, with_state};
 use crate::engine::{cef_str, from_userfree};
 use cef::*;
+use ferrite_core::extension_ui::Click;
 use std::cell::RefCell;
 
 const FIRST: i32 = 26500; // MENU_ID_USER_FIRST
@@ -19,8 +20,13 @@ const SEARCH_SELECTION: i32 = FIRST + 7;
 const SAVE_LINK: i32 = FIRST + 8;
 const INSPECT: i32 = FIRST + 9;
 const ASK_AGENT: i32 = FIRST + 10;
+/// The entries of Chrome extensions, at most this many.
+const FIRST_OF_EXTENSIONS: i32 = FIRST + 100;
+const MOST_OF_EXTENSIONS: usize = 1500;
 
 thread_local! {
+    /// What the extensions' entries in the open menu stand for.
+    static CHOICES: RefCell<Vec<(String, serde_json::Value)>> = const { RefCell::new(Vec::new()) };
     // The X11/Wayland clipboard is owned by the process that set it; keep
     // the handle alive so pasting into other apps keeps working.
     static CLIPBOARD: RefCell<Option<arboard::Clipboard>> = const { RefCell::new(None) };
@@ -70,6 +76,54 @@ fn short(text: &str) -> String {
     }
 }
 
+/// What was clicked, as extensions are told.
+fn click_of(params: &ContextMenuParams) -> Click {
+    let some = |t: String| Some(t).filter(|t| !t.is_empty());
+    let media = match params.media_type() {
+        ContextMenuMediaType::IMAGE => Some("image"),
+        ContextMenuMediaType::VIDEO => Some("video"),
+        ContextMenuMediaType::AUDIO => Some("audio"),
+        _ => None,
+    };
+    let page = from_userfree(&params.page_url());
+    Click {
+        frame: some(from_userfree(&params.frame_url())).filter(|f| *f != page),
+        page,
+        link: some(from_userfree(&params.link_url())),
+        source: media.and_then(|_| some(from_userfree(&params.source_url()))),
+        media,
+        selection: from_userfree(&params.selection_text()),
+        editable: params.is_editable() != 0,
+    }
+}
+
+/// Add the entries of extensions: one stands alone, several in a menu below.
+fn add_extensions(model: &mut MenuModel, browser_id: i32, params: &ContextMenuParams) {
+    let click = click_of(params);
+    let sections = with_state(|s| extension_hub::sections(s, browser_id, &click));
+    let mut choices = Vec::new();
+    let mut separated = false;
+    for section in sections.unwrap_or_default() {
+        if choices.len() > MOST_OF_EXTENSIONS {
+            break;
+        }
+        if !std::mem::replace(&mut separated, true) {
+            model.add_separator();
+        }
+        if section.items.len() == 1 {
+            extension_hub::add_items(model, &section, FIRST_OF_EXTENSIONS, &mut choices);
+            continue;
+        }
+        let id = FIRST_OF_EXTENSIONS + choices.len() as i32;
+        choices.push(Default::default());
+        let name = cef_str(&section.name.replace('&', "&&"));
+        if let Some(mut sub) = model.add_sub_menu(id, Some(&name)) {
+            extension_hub::add_items(&mut sub, &section, FIRST_OF_EXTENSIONS, &mut choices);
+        }
+    }
+    CHOICES.with(|c| c.replace(choices));
+}
+
 wrap_context_menu_handler! {
     struct ContentContextMenu;
 
@@ -85,6 +139,7 @@ wrap_context_menu_handler! {
             let link = from_userfree(&params.link_url());
             let selection = from_userfree(&params.selection_text());
             let is_image = params.media_type() == ContextMenuMediaType::IMAGE;
+            let browser_id = browser.map(|b| b.identifier()).unwrap_or(-1);
             let mut index = 0;
             let mut insert = |id: i32, label: &str| {
                 model.insert_item_at(index, id, Some(&cef_str(label)));
@@ -104,14 +159,14 @@ wrap_context_menu_handler! {
             }
             if !selection.trim().is_empty() && params.is_editable() == 0 {
                 insert(SEARCH_SELECTION, &format!("Search the web for “{}”", short(&selection)));
-                let id = browser.map(|b| b.identifier()).unwrap_or(-1);
-                if with_state(|s| agent::offered_to(s, id)).unwrap_or(false) {
+                if with_state(|s| agent::offered_to(s, browser_id)).unwrap_or(false) {
                     insert(ASK_AGENT, &format!("Ask the agent about “{}”", short(&selection)));
                 }
             }
             if index > 0 && model.count() > index {
                 model.insert_separator_at(index);
             }
+            add_extensions(model, browser_id, params);
             model.add_separator();
             model.add_item(INSPECT, Some(&cef_str("Inspect")));
         }
@@ -180,6 +235,16 @@ wrap_context_menu_handler! {
                         let point = Point { x, y };
                         host.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&point));
                     }
+                }
+                id if id >= FIRST_OF_EXTENSIONS => {
+                    let index = usize::try_from(id - FIRST_OF_EXTENSIONS).ok();
+                    let choice = CHOICES.with(|c| c.borrow().get(index?).cloned());
+                    let Some((extension, item)) = choice else { return 0 };
+                    let click = click_of(params);
+                    later(move |s| {
+                        let tab = s.tab_of_browser(browser_id);
+                        extension_hub::chosen(s, tab, &extension, item, Some(click));
+                    });
                 }
                 _ => return 0,
             }

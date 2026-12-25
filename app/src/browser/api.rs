@@ -138,6 +138,8 @@ const UI_ONLY: &[&str] = &[
     "set_height",
     "menu",
     "extensions_menu",
+    "extension_click",
+    "extension_menu",
     "tab_menu",
     "activate_tab",
     "move_tab",
@@ -196,6 +198,8 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             if let Some(w) = s.windows.get_mut(&win) {
                 w.ui_ready = true;
             }
+            super::extension_hub::toolbar_loaded(s, win);
+            s.mark_dirty(win);
             window_snapshot(s, win)
         }
         "state" => window_snapshot(s, win),
@@ -302,6 +306,16 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 arg_i64(&args, "x")? as i32,
                 arg_i64(&args, "y")? as i32,
             );
+            Value::Null
+        }
+        "extension_click" | "extension_menu" => {
+            let (x, y) = (arg_i64(&args, "x")? as i32, arg_i64(&args, "y")? as i32);
+            let id = arg_str(&args, "id")?.to_string();
+            if command == "extension_menu" {
+                menu::show_extension(s, win, &id, x, y);
+            } else {
+                super::extension_hub::click(s, win, &id, x, y);
+            }
             Value::Null
         }
         "extensions_menu" => {

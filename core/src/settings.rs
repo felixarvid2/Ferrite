@@ -72,6 +72,8 @@ pub struct Settings {
     pub mcp_allow_evaluate: bool,
     /// What the system's agent (the panel) may do without asking.
     pub agent_approval: AgentApproval,
+    /// Chrome extensions (ids) whose button is only in the extensions menu.
+    pub extensions_unpinned: Vec<String>,
 }
 
 /// When the user is asked before the panel's agent does something.
@@ -122,6 +124,7 @@ impl Default for Settings {
             mcp_enabled: ferrite_mcp::edition::MCP_EDITION,
             mcp_allow_evaluate: ferrite_mcp::edition::MCP_EDITION,
             agent_approval: AgentApproval::Ask,
+            extensions_unpinned: Vec::new(),
         }
     }
 }

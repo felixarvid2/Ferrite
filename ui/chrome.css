@@ -28,6 +28,14 @@ button { cursor: default; }
 .tb:active:not(:disabled) { background: var(--press); }
 .tb:disabled { opacity: .32; }
 .tb:focus-visible, .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#exts { display: contents; }
+.ext { position: relative; }
+.ext img { width: 18px; height: 18px; object-fit: contain; }
+.ext.off img, .ext.off .letter { opacity: .4; filter: grayscale(1); }
+.ext .badge { position: absolute; right: 1px; bottom: 2px; max-width: 28px; overflow: hidden; padding: 0 3px; border-radius: 3px;
+  font: 600 9px/12px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+@media (max-width: 900px) { .ext:nth-child(n+5) { display: none; } }
+@media (max-width: 640px) { .ext:nth-child(n+3) { display: none; } }
 .tb.small { width: 26px; height: 26px; }
 .tb.small svg { width: 14px; height: 14px; }
 

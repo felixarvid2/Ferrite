@@ -14,6 +14,8 @@ pub struct ProfilePaths {
     pub filter_lists: PathBuf,
     /// Last update check and the update it found.
     pub update_state: PathBuf,
+    /// Context menu entries of the Chrome extensions.
+    pub extension_menus: PathBuf,
     /// Unix socket of the MCP server (AI control), see the `ferrite-mcp` crate.
     pub mcp_socket: PathBuf,
 }
@@ -47,6 +49,7 @@ impl ProfilePaths {
             session: root.join("session.json"),
             filter_lists: root.join("filter-lists"),
             update_state: root.join("update.json"),
+            extension_menus: root.join("extension-menus.json"),
             mcp_socket: root.join("mcp.sock"),
             root,
         })

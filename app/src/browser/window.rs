@@ -489,7 +489,10 @@ wrap_window_delegate! {
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: ::std::os::raw::c_int) {
             if active != 0 {
                 let win = self.win_id;
-                later(move |s| s.last_window_focus = Some(win));
+                later(move |s| {
+                    s.last_window_focus = Some(win);
+                    s.mark_dirty(win);
+                });
             }
         }
 
@@ -593,6 +596,7 @@ wrap_browser_view_delegate! {
                         Role::Agent => w.agent.browser = Some(browser),
                     }
                 }
+                super::extension_hub::host(s);
             });
         }
 

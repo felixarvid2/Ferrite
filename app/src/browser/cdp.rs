@@ -186,7 +186,7 @@ wrap_dev_tools_message_observer! {
             browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> ::std::os::raw::c_int {
-            super::extensions::on_message(browser, message.unwrap_or_default()) as i32
+            super::extension_hub::on_message(browser, message.unwrap_or_default()) as i32
         }
 
         fn on_dev_tools_method_result(

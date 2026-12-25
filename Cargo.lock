@@ -609,6 +609,7 @@ version = "0.6.1"
 dependencies = [
  "adblock",
  "anyhow",
+ "base64 0.22.1",
  "dirs",
  "ferrite-mcp",
  "libc",

@@ -1,5 +1,6 @@
 //! The main ("⋮") menu, drawn natively by CEF Views.
 
+use super::extension_hub;
 use super::{commands, later, WinId};
 use crate::engine::cef_str;
 use cef::*;
@@ -120,6 +121,8 @@ const MANAGE_ITEM: i32 = 201;
 const STORE_ITEM: i32 = 202;
 /// The first extension; the others follow.
 const FIRST_EXTENSION: i32 = 300;
+const PIN_MENU: i32 = 203;
+const FIRST_PIN: i32 = 2300;
 
 /// The menu of the extensions button. A choice opens the extension's popup
 /// where the menu was.
@@ -136,16 +139,22 @@ pub fn show_extensions(s: &super::State, win: WinId, x: i32, y: i32) {
     };
     for (id, e) in (FIRST_EXTENSION..).zip(list) {
         let name = e.name.replace('&', "&&");
-        let label = match (e.enabled, &e.popup) {
-            (false, _) => format!("{name} (off)"),
-            (true, None) => format!("{name} (nothing to show)"),
-            (true, Some(_)) => name,
+        let label = if e.enabled {
+            name
+        } else {
+            format!("{name} (off)")
         };
         model.add_item(id, Some(&cef_str(&label)));
-        model.set_enabled(id, (e.enabled && e.popup.is_some()) as i32);
+        model.set_enabled(id, e.enabled as i32);
     }
     if !list.is_empty() {
         model.add_separator();
+        if let Some(sub) = model.add_sub_menu(PIN_MENU, Some(&cef_str("Show in toolbar"))) {
+            for (id, e) in (FIRST_PIN..).zip(list) {
+                sub.add_check_item(id, Some(&cef_str(&e.name.replace('&', "&&"))));
+                sub.set_checked(id, extension_hub::is_shown(s, &e.id) as i32);
+            }
+        }
     }
     model.add_item(MANAGE_ITEM, Some(&cef_str("Manage extensions")));
     model.add_item(STORE_ITEM, Some(&cef_str("Chrome Web Store")));
@@ -169,9 +178,81 @@ wrap_menu_model_delegate! {
                 MANAGE_ITEM => later(super::extensions::open_manager),
                 STORE_ITEM => later(move |s| super::extensions::open_store(s, win)),
                 _ => {
-                    let index = usize::try_from(command_id - FIRST_EXTENSION).ok();
-                    if let Some(id) = index.and_then(|i| self.ids.get(i)).cloned() {
-                        later(move |s| super::extensions::open_popup(s, win, &id, x, y));
+                    let pin = command_id >= FIRST_PIN;
+                    let first = if pin { FIRST_PIN } else { FIRST_EXTENSION };
+                    let index = usize::try_from(command_id - first).ok();
+                    let Some(id) = index.and_then(|i| self.ids.get(i)).cloned() else { return };
+                    later(move |s| match pin {
+                        true => {
+                            let show = !extension_hub::is_shown(s, &id);
+                            extension_hub::show_button(s, &id, show);
+                        }
+                        false => extension_hub::click(s, win, &id, x, y),
+                    });
+                }
+            }
+        }
+    }
+}
+
+const OPTIONS_ITEM: i32 = 204;
+const HIDE_ITEM: i32 = 205;
+/// The extension's own entries.
+const FIRST_OWN: i32 = 300;
+
+/// The menu of one extension's button, with the entries it has added.
+pub fn show_extension(s: &super::State, win: WinId, id: &str, x: i32, y: i32) {
+    let (Some(w), Some(section)) = (s.windows.get(&win), extension_hub::button_section(s, id))
+    else {
+        return;
+    };
+    let Some(window) = w.window.clone() else {
+        return;
+    };
+    let choices = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut delegate = ExtensionMenuDelegate::new(win, id.to_string(), choices.clone());
+    let Some(mut model) = menu_model_create(Some(&mut delegate)) else {
+        return;
+    };
+    let mut list = Vec::new();
+    extension_hub::add_items(&mut model, &section, FIRST_OWN, &mut list);
+    if !list.is_empty() {
+        model.add_separator();
+    }
+    choices.replace(list);
+    let options = super::extensions::find(s, id).is_some_and(|e| e.options.is_some());
+    model.add_item(OPTIONS_ITEM, Some(&cef_str("Options")));
+    model.set_enabled(OPTIONS_ITEM, options as i32);
+    model.add_item(HIDE_ITEM, Some(&cef_str("Hide from toolbar")));
+    model.add_separator();
+    model.add_item(MANAGE_ITEM, Some(&cef_str("Manage extensions")));
+    let mut point = Point { x, y };
+    w.ui_view.convert_point_to_screen(Some(&mut point));
+    window.show_menu(Some(&mut model), Some(&point), MenuAnchorPosition::TOPRIGHT);
+}
+
+wrap_menu_model_delegate! {
+    struct ExtensionMenuDelegate {
+        win: WinId,
+        id: String,
+        choices: std::rc::Rc<std::cell::RefCell<Vec<(String, serde_json::Value)>>>,
+    }
+
+    impl MenuModelDelegate {
+        fn execute_command(&self, _menu_model: Option<&mut MenuModel>, command_id: ::std::os::raw::c_int, _event_flags: EventFlags) {
+            let (win, id) = (self.win, self.id.clone());
+            match command_id {
+                MANAGE_ITEM => later(super::extensions::open_manager),
+                OPTIONS_ITEM => later(move |s| extension_hub::options(s, win, &id)),
+                HIDE_ITEM => later(move |s| extension_hub::show_button(s, &id, false)),
+                _ => {
+                    let index = usize::try_from(command_id - FIRST_OWN).ok();
+                    let choice = self.choices.try_borrow().ok().and_then(|c| c.get(index?).cloned());
+                    if let Some((_, item)) = choice {
+                        later(move |s| {
+                            let tab = s.active_tab(win);
+                            extension_hub::chosen(s, tab, &id, item, None);
+                        });
                     }
                 }
             }

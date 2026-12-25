@@ -439,6 +439,7 @@ wrap_life_span_handler! {
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
+            super::extension_hub::number(id_of(&browser));
             later(|s| s.live_browsers += 1);
             if let (ClientKind::Stray, Some(browser)) = (self.kind, browser.cloned()) {
                 super::extensions::stray(browser);
@@ -519,6 +520,12 @@ wrap_load_handler! {
             });
         }
 
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if self.kind == ClientKind::Content && frame.is_some_and(|f| f.is_main() != 0) {
+                with_tab(id_of(&browser), super::extension_hub::page_changed);
+            }
+        }
+
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame else { return };
             if frame.is_main() == 0 {
@@ -581,6 +588,7 @@ fn ui_loaded(s: &mut State, win: super::WinId) {
     };
     w.ui_ready = true;
     let focus = std::mem::take(&mut w.pending_focus_omnibox);
+    super::extension_hub::toolbar_loaded(s, win);
     s.mark_dirty(win);
     if focus {
         tabs::focus_omnibox(s, win);
@@ -824,7 +832,9 @@ wrap_keyboard_handler! {
                 return 0;
             }
             let Some(command) = match_shortcut(event.windows_key_code, event.modifiers) else {
-                return 0;
+                let offered = matches!(self.kind, ClientKind::Content | ClientKind::Ui);
+                let (key, modifiers) = (event.windows_key_code, event.modifiers);
+                return (offered && super::extension_hub::key(browser_id, key, modifiers)) as i32;
             };
             let _ = self.kind;
             if command == commands::Command::AskAgent && !super::agent::here() {
