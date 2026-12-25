@@ -47,25 +47,25 @@ class LibraryActivity : AppCompatActivity() {
         mode = intent.getStringExtra(MODE) ?: HISTORY
         val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
         toolbar.title = when (mode) {
-            BOOKMARKS -> "Bookmarks"
+            BOOKMARKS -> getString(R.string.bookmarks)
             REMOTE -> getString(R.string.sync_remote_tabs)
-            else -> "History"
+            else -> getString(R.string.history)
         }
         toolbar.setNavigationOnClickListener { finish() }
         if (mode == HISTORY) {
-            toolbar.menu.add("Clear history").setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
+            toolbar.menu.add(R.string.history_clear).setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_NEVER)
             toolbar.setOnMenuItemClickListener {
-                AlertDialog.Builder(this).setMessage("Clear all browsing history?")
-                    .setPositiveButton("Clear") { _, _ -> app.db.clearHistory(); entries = emptyList(); show() }
-                    .setNegativeButton("Cancel", null).show()
+                AlertDialog.Builder(this).setMessage(R.string.history_clear_confirm)
+                    .setPositiveButton(R.string.clear) { _, _ -> app.db.clearHistory(); entries = emptyList(); show() }
+                    .setNegativeButton(R.string.cancel, null).show()
                 true
             }
         }
         empty = findViewById(R.id.empty)
         empty.text = when (mode) {
-            BOOKMARKS -> "No bookmarks yet. Use the menu on a page to add one."
+            BOOKMARKS -> getString(R.string.bookmarks_empty)
             REMOTE -> getString(R.string.sync_no_remote_tabs)
-            else -> "No history."
+            else -> getString(R.string.history_empty)
         }
         adapter = Adapter()
         findViewById<RecyclerView>(R.id.list).apply {
@@ -127,7 +127,11 @@ class LibraryActivity : AppCompatActivity() {
             v.findViewById<TextView>(R.id.subtitle).text =
                 when {
                     header -> DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(e.time))
-                    mode == HISTORY -> e.url + "  -  " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(e.time))
+                    mode == HISTORY -> getString(
+                        R.string.history_subtitle,
+                        e.url,
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(e.time)),
+                    )
                     else -> e.url
                 }
             if (header) {
@@ -141,12 +145,12 @@ class LibraryActivity : AppCompatActivity() {
             }
             if (mode == REMOTE) return
             v.setOnLongClickListener {
-                AlertDialog.Builder(this@LibraryActivity).setMessage("Delete \"${e.title.ifEmpty { e.url }.take(60)}\"?")
-                    .setPositiveButton("Delete") { _, _ ->
+                AlertDialog.Builder(this@LibraryActivity).setMessage(getString(R.string.entry_delete_confirm, e.title.ifEmpty { e.url }.take(60)))
+                    .setPositiveButton(R.string.delete) { _, _ ->
                         if (mode == BOOKMARKS) app.db.deleteBookmark(e.id) else app.db.deleteHistory(e.id)
                         entries = entries.filter { it.id != e.id }
                         show()
-                    }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton(R.string.cancel, null).show()
                 true
             }
         }

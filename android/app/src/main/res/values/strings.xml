@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Ferrite</string>
+    <string name="app_name" translatable="false">Ferrite</string>
+
+    <!-- Shared buttons -->
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+
+    <!-- Toolbar, find bar and tabs -->
     <string name="address_hint">Search or enter address</string>
     <string name="back">Back</string>
     <string name="forward">Forward</string>
@@ -12,10 +18,172 @@
     <string name="find_hint">Find in page</string>
     <string name="prev">Previous match</string>
     <string name="next">Next match</string>
-    <string name="close">Close</string>
-    <string name="settings">Settings</string>
+    <string name="find_count" translatable="false">%1$d/%2$d</string>
+    <string name="blank_tab_title">New tab</string>
+    <string name="new_tab_hint">Type an address or a search in the bar above. The sites you visit most appear here.</string>
+
+    <!-- Browser menu -->
+    <string name="menu_update">Update available: %1$s</string>
+    <string name="menu_share">Share</string>
+    <string name="menu_find">Find in page</string>
+    <string name="picture_in_picture">Picture-in-picture</string>
+    <string name="menu_desktop_site">Desktop site</string>
+    <string name="menu_add_bookmark">Add bookmark</string>
+    <string name="menu_remove_bookmark">Remove bookmark</string>
     <string name="bookmarks">Bookmarks</string>
     <string name="history">History</string>
+    <string name="downloads">Downloads</string>
+    <string name="settings">Settings</string>
+    <string name="bookmark_added">Bookmark added</string>
+    <string name="bookmark_removed">Bookmark removed</string>
+
+    <!-- Links -->
+    <string name="link_open_new_tab">Open in new tab</string>
+    <string name="link_copy">Copy link</string>
+    <string name="link_share">Share link</string>
+    <string name="clipboard_link_label">link</string>
+    <string name="external_title">Open in another app?</string>
+    <string name="external_open">Open</string>
+    <string name="external_another_app">another app</string>
+
+    <!-- Ad blocking menu (shield button) -->
+    <string name="shield_unavailable">Ad blocking is unavailable in this build</string>
+    <string name="shield_off_in_settings">Ad blocking is off in Settings</string>
+    <plurals name="shield_blocked">
+        <item quantity="one">Blocked on this page: %1$d</item>
+        <item quantity="other">Blocked on this page: %1$d</item>
+    </plurals>
+    <string name="shield_lists_loading">Filter lists are still loading</string>
+    <string name="shield_turn_on">Turn on blocking on this site</string>
+    <string name="shield_turn_off">Turn off blocking on this site</string>
+    <string name="shield_settings">Ad blocking settings</string>
+
+    <!-- Downloads -->
+    <string name="download_permission_needed">Storage permission is needed to download files.</string>
+    <string name="download_unsupported">This kind of download is not supported.</string>
+    <string name="download_started">Downloading %1$s</string>
+    <string name="download_failed">Download failed: %1$s</string>
+
+    <!-- Site permissions -->
+    <string name="permission_camera_title">Allow camera?</string>
+    <string name="permission_camera_message">%1$s wants to use your camera. Your choice is remembered for this site.</string>
+    <string name="permission_microphone_title">Allow microphone?</string>
+    <string name="permission_microphone_message">%1$s wants to use your microphone. Your choice is remembered for this site.</string>
+    <string name="permission_location_title">Allow location?</string>
+    <string name="permission_location_message">%1$s wants to use your location. Your choice is remembered for this site.</string>
+    <string name="permission_allow">Allow</string>
+    <string name="permission_block">Block</string>
+
+    <!-- Error page -->
+    <string name="error_page_title">Can\'t open page</string>
+    <string name="error_page_heading">This page can\'t be opened</string>
+    <string name="error_page_load_failed">The page could not be loaded.</string>
+    <string name="error_page_certificate">The site\'s security certificate is not trusted, so Ferrite did not connect.</string>
+    <string name="error_page_retry">Try again</string>
+
+    <!-- Video, media notification and picture-in-picture -->
+    <string name="media_channel">Media playback</string>
+    <string name="media_channel_description">Controls for audio and video that keep playing in the background</string>
+    <plurals name="media_back">
+        <item quantity="one">Back %1$d second</item>
+        <item quantity="other">Back %1$d seconds</item>
+    </plurals>
+    <plurals name="media_forward">
+        <item quantity="one">Forward %1$d second</item>
+        <item quantity="other">Forward %1$d seconds</item>
+    </plurals>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="pip_unavailable">Picture-in-picture is not available</string>
+    <string name="video_zoom_original">Original</string>
+    <string name="video_zoom_fill">Zoomed to fill</string>
+
+    <!-- Bookmarks and history lists -->
+    <string name="library_search_hint">Search</string>
+    <string name="history_clear">Clear history</string>
+    <string name="history_clear_confirm">Clear all browsing history?</string>
+    <string name="clear">Clear</string>
+    <string name="bookmarks_empty">No bookmarks yet. Use the menu on a page to add one.</string>
+    <string name="history_empty">No history.</string>
+    <string name="entry_delete_confirm">Delete \"%1$s\"?</string>
+    <string name="delete">Delete</string>
+    <string name="history_subtitle" translatable="false">"%1$s  -  %2$s"</string>
+
+    <!-- Settings -->
+    <string name="settings_category_general">General</string>
+    <string name="settings_search_engine">Search engine</string>
+    <string name="settings_homepage">Homepage</string>
+    <string name="settings_homepage_message">Leave empty for the new-tab page with your top sites.</string>
+    <string name="settings_category_media">Video and audio</string>
+    <string name="settings_background_play">Background play</string>
+    <string name="settings_background_play_summary">Keeps playing when you leave Ferrite or turn off the screen, with controls in the notification.</string>
+    <string name="settings_pip_summary">A playing video continues in a small window when you leave Ferrite.</string>
+    <string name="settings_category_privacy">Privacy and security</string>
+    <string name="settings_adblock">Ad blocking</string>
+    <string name="settings_adblock_summary">Blocks ads and trackers with EasyList, EasyPrivacy and uBlock Origin lists and scriptlets.</string>
+    <string name="settings_exceptions">Sites without ad blocking</string>
+    <string name="settings_exceptions_none">None. Blocking applies on every site.</string>
+    <plurals name="settings_exceptions_count">
+        <item quantity="one">%1$d site</item>
+        <item quantity="other">%1$d sites</item>
+    </plurals>
+    <string name="exceptions_empty">No sites. Use the shield button on a page to turn blocking off for it.</string>
+    <string name="exceptions_add_site">Add site</string>
+    <string name="exceptions_hint" translatable="false">example.com</string>
+    <string name="exceptions_add">Add</string>
+    <string name="exceptions_invalid">Not a valid site</string>
+    <string name="exceptions_remove_checked">Remove checked</string>
+    <string name="settings_lists">Update filter lists</string>
+    <string name="settings_lists_unavailable">Ad blocking engine is not part of this build.</string>
+    <string name="settings_lists_none">Not downloaded yet.</string>
+    <plurals name="settings_lists_status">
+        <item quantity="one">%1$d list, updated %2$s. Refreshed daily.</item>
+        <item quantity="other">%1$d lists, updated %2$s. Refreshed daily.</item>
+    </plurals>
+    <string name="settings_lists_updating">Updating filter lists in the background</string>
+    <string name="settings_reset_permissions">Reset site permissions</string>
+    <string name="settings_reset_permissions_summary">Forget the location, camera and microphone choices you made for sites.</string>
+    <string name="settings_permissions_reset">Site permissions reset</string>
+    <string name="settings_clear_data">Clear browsing data</string>
+    <string name="data_history">Browsing history</string>
+    <string name="data_cookies">Cookies and site data</string>
+    <string name="data_cache">Cached files</string>
+    <string name="data_permissions">Site permissions (location, camera, microphone)</string>
+    <string name="data_cleared">Cleared</string>
+    <string name="settings_category_updates">Updates</string>
+    <string name="settings_update_check">Check for updates</string>
+    <string name="settings_update_check_summary">Once a day Ferrite asks api.github.com for a newer release. Nothing is installed automatically.</string>
+    <string name="settings_category_about">About</string>
+    <string name="about_title">About Ferrite</string>
+
+    <!-- About screen -->
+    <string name="about_heading">Ferrite for Android</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_web_engine">Web engine: Android System WebView (Chromium) %1$s</string>
+    <string name="about_web_engine_unknown">unknown</string>
+    <string name="about_adblock_loaded">Ad blocking engine: loaded</string>
+    <string name="about_adblock_active">Ad blocking engine: loaded, filter lists active</string>
+    <string name="about_adblock_missing">Ad blocking engine: not part of this build</string>
+    <string name="about_update_available">Update available: %1$s (download from the menu of the browser)</string>
+    <string name="about_update_never">No update known. Checked never.</string>
+    <string name="about_update_daily">No update known. Checked automatically once a day.</string>
+    <string name="about_check_now">Check for updates now</string>
+    <string name="about_checking">Checking...</string>
+    <string name="about_licences">Licences</string>
+    <string name="about_licence_ferrite">Ferrite is released under the MIT licence.</string>
+    <string name="about_licence_adblock">Ad blocking uses adblock-rust by Brave Software (MPL-2.0, %1$s).</string>
+    <string name="about_licence_lists">Scriptlets and filter lists come from uBlock Origin (GPL-3.0, Copyright (C) Raymond Hill and contributors, %1$s) and from EasyList and EasyPrivacy (%2$s). The scriptlets ship as a separate data file in the app.</string>
+    <string name="about_ubo_licence_button">uBlock Origin licence text</string>
+    <string name="about_ubo_licence_title" translatable="false">uBlock Origin (GPL-3.0)</string>
+    <string name="about_licence_webview">Web pages are rendered by Android System WebView, which is built from Chromium (BSD-3-Clause and other licences, %1$s). AndroidX, Material Components and the Rust crates used are under the Apache-2.0 or MIT licences.</string>
+    <string name="about_no_extensions">Ferrite for Android has no extensions and no password manager integration.</string>
+    <string name="licence_not_found">Licence text not found.</string>
+    <string name="url_adblock_rust" translatable="false">https://github.com/brave/adblock-rust</string>
+    <string name="url_ubo" translatable="false">https://github.com/gorhill/uBlock</string>
+    <string name="url_easylist" translatable="false">https://easylist.to</string>
+    <string name="url_chromium_licence" translatable="false">https://chromium.googlesource.com/chromium/src/+/main/LICENSE</string>
+
+    <!-- Sync -->
     <string name="sync_title">Sync</string>
     <string name="sync_preference_summary">Bookmarks, history, tabs and settings between your devices.</string>
     <string name="sync_about">Your devices sync directly with each other, on your home network only. There is no account and no server, and everything sent between them is encrypted. On the computer, choose to add a device in Ferrite\'s sync settings to show a pairing code.</string>
@@ -27,12 +195,10 @@
     <string name="sync_camera_needed">Camera permission is needed to scan. You can also enter the code.</string>
     <string name="sync_enter_code">Enter code</string>
     <string name="sync_enter_code_summary">Paste the text shown with the QR code.</string>
-    <string name="sync_code_hint">ferrite-sync:…</string>
+    <string name="sync_code_hint" translatable="false">ferrite-sync:…</string>
     <string name="sync_pair">Pair</string>
-    <string name="sync_cancel">Cancel</string>
     <string name="sync_pairing">Pairing…</string>
     <string name="sync_paired_with">Paired with %1$s</string>
-    <string name="sync_pair_failed">Pairing failed: %1$s</string>
     <string name="sync_devices">Devices</string>
     <string name="sync_no_devices">No paired devices.</string>
     <string name="sync_connected">Connected</string>
@@ -57,6 +223,9 @@
     <string name="sync_send_to_device">Send to device</string>
     <string name="sync_sent_to">Sent to %1$s</string>
     <string name="sync_will_send">Will be sent when %1$s is reachable</string>
-    <string name="sync_send_failed">Could not send: %1$s</string>
+    <string name="sync_error_unreachable">Could not reach the computer. Check that both are on the same network and that the code is still shown there.</string>
+    <string name="sync_error_refused">The computer did not accept the code. Show a new one there and try again.</string>
+    <string name="sync_error_not_a_code">That is not a Ferrite pairing code</string>
+    <string name="sync_error_other">Something went wrong with sync.</string>
     <string name="sync_licences">Sync uses snow and the RustCrypto and Dalek crates (MIT, Apache-2.0 or BSD-3-Clause). QR codes are scanned with ZXing and zxing-android-embedded (Apache-2.0, https://github.com/journeyapps/zxing-android-embedded).</string>
 </resources>

@@ -20,7 +20,7 @@ class AboutActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        title = "About Ferrite"
+        title = getString(R.string.about_title)
         val pad = (16 * resources.displayMetrics.density).toInt()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
         val scroll = ScrollView(this).apply { addView(col) }
@@ -39,46 +39,55 @@ class AboutActivity : AppCompatActivity() {
             movementMethod = LinkMovementMethod.getInstance()
             setTextIsSelectable(true)
         }
-        col.addView(text("Ferrite for Android", 24f, true))
-        col.addView(text("Version ${BuildConfig.VERSION_NAME}"))
-        col.addView(text("Web engine: Android System WebView (Chromium) ${webViewVersion()}"))
-        col.addView(text("Ad blocking engine: ${if (AdBlocker.available) "loaded" else "not part of this build"}${if (AdBlocker.ready) ", filter lists active" else ""}"))
+        col.addView(text(getString(R.string.about_heading), 24f, true))
+        col.addView(text(getString(R.string.about_version, BuildConfig.VERSION_NAME)))
+        col.addView(text(getString(R.string.about_web_engine, webViewVersion())))
+        val engine = when {
+            !AdBlocker.available -> R.string.about_adblock_missing
+            AdBlocker.ready -> R.string.about_adblock_active
+            else -> R.string.about_adblock_loaded
+        }
+        col.addView(text(getString(engine)))
         val status = text(updateText())
         col.addView(status)
         col.addView(Button(this).apply {
-            text = "Check for updates now"
+            setText(R.string.about_check_now)
             setOnClickListener {
                 app.checkForUpdate(force = true) { Handler(Looper.getMainLooper()).post { status.text = updateText() } }
-                status.text = "Checking..."
+                status.setText(R.string.about_checking)
             }
         }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.START })
 
-        col.addView(text("Licences", 18f, true))
-        col.addView(text("Ferrite is released under the MIT licence."))
-        col.addView(text("Ad blocking uses adblock-rust by Brave Software (MPL-2.0, https://github.com/brave/adblock-rust)."))
-        col.addView(text("Scriptlets and filter lists come from uBlock Origin (GPL-3.0, Copyright (C) Raymond Hill and contributors, https://github.com/gorhill/uBlock) and from EasyList and EasyPrivacy (https://easylist.to). The scriptlets ship as a separate data file in the app."))
+        col.addView(text(getString(R.string.about_licences), 18f, true))
+        col.addView(text(getString(R.string.about_licence_ferrite)))
+        col.addView(text(getString(R.string.about_licence_adblock, getString(R.string.url_adblock_rust))))
+        col.addView(text(getString(R.string.about_licence_lists, getString(R.string.url_ubo), getString(R.string.url_easylist))))
         col.addView(Button(this).apply {
-            text = "uBlock Origin licence text"
-            setOnClickListener { showAsset("LICENSE-uBlock-Origin.txt", "uBlock Origin (GPL-3.0)") }
+            setText(R.string.about_ubo_licence_button)
+            setOnClickListener { showAsset("LICENSE-uBlock-Origin.txt", getString(R.string.about_ubo_licence_title)) }
         }, LinearLayout.LayoutParams(-2, -2))
-        col.addView(text("Web pages are rendered by Android System WebView, which is built from Chromium (BSD-3-Clause and other licences, https://chromium.googlesource.com/chromium/src/+/main/LICENSE). AndroidX, Material Components and the Rust crates used are under the Apache-2.0 or MIT licences."))
+        col.addView(text(getString(R.string.about_licence_webview, getString(R.string.url_chromium_licence))))
         col.addView(text(getString(R.string.sync_licences)))
-        col.addView(text("Ferrite for Android has no extensions and no password manager integration."))
+        col.addView(text(getString(R.string.about_no_extensions)))
     }
 
     private fun updateText(): String {
         val u = app.settings.update
-        return if (u != null) "Update available: ${u.first} (download from the menu of the browser)" else "No update known. Checked ${if (app.settings.lastUpdateCheck == 0L) "never" else "automatically once a day"}."
+        return when {
+            u != null -> getString(R.string.about_update_available, u.first)
+            app.settings.lastUpdateCheck == 0L -> getString(R.string.about_update_never)
+            else -> getString(R.string.about_update_daily)
+        }
     }
 
     private fun webViewVersion(): String =
-        androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: "unknown"
+        androidx.webkit.WebViewCompat.getCurrentWebViewPackage(this)?.versionName ?: getString(R.string.about_web_engine_unknown)
 
     private fun showAsset(name: String, title: String) {
         val text = try {
             assets.open(name).bufferedReader().use { it.readText() }
         } catch (_: Exception) {
-            "Licence text not found."
+            getString(R.string.licence_not_found)
         }
         val tv = TextView(this).apply {
             this.text = text
@@ -87,6 +96,6 @@ class AboutActivity : AppCompatActivity() {
             setPadding(32, 16, 32, 16)
         }
         AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(tv) })
-            .setPositiveButton("Close", null).show()
+            .setPositiveButton(R.string.close, null).show()
     }
 }

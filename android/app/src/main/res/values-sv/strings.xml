@@ -1,0 +1,221 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Shared buttons -->
+    <string name="cancel">Avbryt</string>
+    <string name="close">Stäng</string>
+
+    <!-- Toolbar, find bar and tabs -->
+    <string name="address_hint">Sök eller skriv en adress</string>
+    <string name="back">Bakåt</string>
+    <string name="forward">Framåt</string>
+    <string name="reload">Läs in igen</string>
+    <string name="new_tab">Ny flik</string>
+    <string name="tabs">Flikar</string>
+    <string name="menu">Meny</string>
+    <string name="shield">Annonsblockering</string>
+    <string name="find_hint">Sök på sidan</string>
+    <string name="prev">Föregående träff</string>
+    <string name="next">Nästa träff</string>
+    <string name="blank_tab_title">Ny flik</string>
+    <string name="new_tab_hint">Skriv en adress eller sökning i fältet ovanför. Sajterna du besöker mest visas här.</string>
+
+    <!-- Browser menu -->
+    <string name="menu_update">Uppdatering finns: %1$s</string>
+    <string name="menu_share">Dela</string>
+    <string name="menu_find">Sök på sidan</string>
+    <string name="picture_in_picture">Bild i bild</string>
+    <string name="menu_desktop_site">Datorversion</string>
+    <string name="menu_add_bookmark">Lägg till bokmärke</string>
+    <string name="menu_remove_bookmark">Ta bort bokmärke</string>
+    <string name="bookmarks">Bokmärken</string>
+    <string name="history">Historik</string>
+    <string name="downloads">Hämtningar</string>
+    <string name="settings">Inställningar</string>
+    <string name="bookmark_added">Bokmärket sparat</string>
+    <string name="bookmark_removed">Bokmärket borttaget</string>
+
+    <!-- Links -->
+    <string name="link_open_new_tab">Öppna i ny flik</string>
+    <string name="link_copy">Kopiera länk</string>
+    <string name="link_share">Dela länk</string>
+    <string name="clipboard_link_label">länk</string>
+    <string name="external_title">Öppna i en annan app?</string>
+    <string name="external_open">Öppna</string>
+    <string name="external_another_app">en annan app</string>
+
+    <!-- Ad blocking menu (shield button) -->
+    <string name="shield_unavailable">Annonsblockering finns inte i den här versionen</string>
+    <string name="shield_off_in_settings">Annonsblockeringen är av i Inställningar</string>
+    <plurals name="shield_blocked">
+        <item quantity="one">Blockerade på sidan: %1$d</item>
+        <item quantity="other">Blockerade på sidan: %1$d</item>
+    </plurals>
+    <string name="shield_lists_loading">Filterlistorna läses fortfarande in</string>
+    <string name="shield_turn_on">Slå på blockeringen på den här sajten</string>
+    <string name="shield_turn_off">Stäng av blockeringen på den här sajten</string>
+    <string name="shield_settings">Inställningar för annonsblockering</string>
+
+    <!-- Downloads -->
+    <string name="download_permission_needed">Behörighet till lagring behövs för att hämta filer.</string>
+    <string name="download_unsupported">Den här sortens hämtning stöds inte.</string>
+    <string name="download_started">Hämtar %1$s</string>
+    <string name="download_failed">Hämtningen misslyckades: %1$s</string>
+
+    <!-- Site permissions -->
+    <string name="permission_camera_title">Tillåta kameran?</string>
+    <string name="permission_camera_message">%1$s vill använda din kamera. Ditt val sparas för den här sajten.</string>
+    <string name="permission_microphone_title">Tillåta mikrofonen?</string>
+    <string name="permission_microphone_message">%1$s vill använda din mikrofon. Ditt val sparas för den här sajten.</string>
+    <string name="permission_location_title">Tillåta platsen?</string>
+    <string name="permission_location_message">%1$s vill använda din plats. Ditt val sparas för den här sajten.</string>
+    <string name="permission_allow">Tillåt</string>
+    <string name="permission_block">Blockera</string>
+
+    <!-- Error page -->
+    <string name="error_page_title">Kan inte öppna sidan</string>
+    <string name="error_page_heading">Sidan kan inte öppnas</string>
+    <string name="error_page_load_failed">Sidan kunde inte läsas in.</string>
+    <string name="error_page_certificate">Sajtens säkerhetscertifikat är inte betrott, så Ferrite anslöt inte.</string>
+    <string name="error_page_retry">Försök igen</string>
+
+    <!-- Video, media notification and picture-in-picture -->
+    <string name="media_channel">Medieuppspelning</string>
+    <string name="media_channel_description">Kontroller för ljud och video som fortsätter spela i bakgrunden</string>
+    <plurals name="media_back">
+        <item quantity="one">Bakåt %1$d sekund</item>
+        <item quantity="other">Bakåt %1$d sekunder</item>
+    </plurals>
+    <plurals name="media_forward">
+        <item quantity="one">Framåt %1$d sekund</item>
+        <item quantity="other">Framåt %1$d sekunder</item>
+    </plurals>
+    <string name="media_play">Spela</string>
+    <string name="media_pause">Pausa</string>
+    <string name="pip_unavailable">Bild i bild är inte tillgängligt</string>
+    <string name="video_zoom_original">Original</string>
+    <string name="video_zoom_fill">Zoomat för att fylla</string>
+
+    <!-- Bookmarks and history lists -->
+    <string name="library_search_hint">Sök</string>
+    <string name="history_clear">Rensa historik</string>
+    <string name="history_clear_confirm">Rensa hela historiken?</string>
+    <string name="clear">Rensa</string>
+    <string name="bookmarks_empty">Inga bokmärken än. Lägg till ett från menyn på en sida.</string>
+    <string name="history_empty">Ingen historik.</string>
+    <string name="entry_delete_confirm">Ta bort ”%1$s”?</string>
+    <string name="delete">Ta bort</string>
+
+    <!-- Settings -->
+    <string name="settings_category_general">Allmänt</string>
+    <string name="settings_search_engine">Sökmotor</string>
+    <string name="settings_homepage">Startsida</string>
+    <string name="settings_homepage_message">Lämna tomt för sidan för ny flik med dina mest besökta sajter.</string>
+    <string name="settings_category_media">Video och ljud</string>
+    <string name="settings_background_play">Uppspelning i bakgrunden</string>
+    <string name="settings_background_play_summary">Fortsätter spela när du lämnar Ferrite eller släcker skärmen, med kontroller i aviseringen.</string>
+    <string name="settings_pip_summary">En video som spelas fortsätter i ett litet fönster när du lämnar Ferrite.</string>
+    <string name="settings_category_privacy">Integritet och säkerhet</string>
+    <string name="settings_adblock">Annonsblockering</string>
+    <string name="settings_adblock_summary">Blockerar annonser och spårare med listor och scriptlets från EasyList, EasyPrivacy och uBlock Origin.</string>
+    <string name="settings_exceptions">Sajter utan annonsblockering</string>
+    <string name="settings_exceptions_none">Inga. Blockeringen gäller på alla sajter.</string>
+    <plurals name="settings_exceptions_count">
+        <item quantity="one">%1$d sajt</item>
+        <item quantity="other">%1$d sajter</item>
+    </plurals>
+    <string name="exceptions_empty">Inga sajter. Stäng av blockeringen för en sida med sköldknappen.</string>
+    <string name="exceptions_add_site">Lägg till sajt</string>
+    <string name="exceptions_add">Lägg till</string>
+    <string name="exceptions_invalid">Ingen giltig sajt</string>
+    <string name="exceptions_remove_checked">Ta bort markerade</string>
+    <string name="settings_lists">Uppdatera filterlistor</string>
+    <string name="settings_lists_unavailable">Motorn för annonsblockering finns inte i den här versionen.</string>
+    <string name="settings_lists_none">Inte hämtade än.</string>
+    <plurals name="settings_lists_status">
+        <item quantity="one">%1$d lista, uppdaterad %2$s. Förnyas varje dag.</item>
+        <item quantity="other">%1$d listor, uppdaterade %2$s. Förnyas varje dag.</item>
+    </plurals>
+    <string name="settings_lists_updating">Uppdaterar filterlistorna i bakgrunden</string>
+    <string name="settings_reset_permissions">Återställ webbplatsbehörigheter</string>
+    <string name="settings_reset_permissions_summary">Glöm de val för plats, kamera och mikrofon som du har gjort för sajter.</string>
+    <string name="settings_permissions_reset">Webbplatsbehörigheterna återställdes</string>
+    <string name="settings_clear_data">Rensa webbdata</string>
+    <string name="data_history">Historik</string>
+    <string name="data_cookies">Kakor och webbplatsdata</string>
+    <string name="data_cache">Cachade filer</string>
+    <string name="data_permissions">Webbplatsbehörigheter (plats, kamera, mikrofon)</string>
+    <string name="data_cleared">Rensat</string>
+    <string name="settings_category_updates">Uppdateringar</string>
+    <string name="settings_update_check">Sök efter uppdateringar</string>
+    <string name="settings_update_check_summary">En gång om dagen frågar Ferrite api.github.com efter en nyare version. Ingenting installeras automatiskt.</string>
+    <string name="settings_category_about">Om</string>
+    <string name="about_title">Om Ferrite</string>
+
+    <!-- About screen -->
+    <string name="about_heading">Ferrite för Android</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_web_engine">Webbmotor: Android System WebView (Chromium) %1$s</string>
+    <string name="about_web_engine_unknown">okänd</string>
+    <string name="about_adblock_loaded">Motor för annonsblockering: inläst</string>
+    <string name="about_adblock_active">Motor för annonsblockering: inläst, filterlistorna är aktiva</string>
+    <string name="about_adblock_missing">Motor för annonsblockering: finns inte i den här versionen</string>
+    <string name="about_update_available">Uppdatering finns: %1$s (hämta den från webbläsarens meny)</string>
+    <string name="about_update_never">Ingen känd uppdatering. Har aldrig sökt.</string>
+    <string name="about_update_daily">Ingen känd uppdatering. Söker automatiskt en gång om dagen.</string>
+    <string name="about_check_now">Sök efter uppdateringar nu</string>
+    <string name="about_checking">Söker …</string>
+    <string name="about_licences">Licenser</string>
+    <string name="about_licence_ferrite">Ferrite ges ut under MIT-licensen.</string>
+    <string name="about_licence_adblock">Annonsblockeringen använder adblock-rust från Brave Software (MPL-2.0, %1$s).</string>
+    <string name="about_licence_lists">Scriptlets och filterlistor kommer från uBlock Origin (GPL-3.0, Copyright (C) Raymond Hill and contributors, %1$s) och från EasyList och EasyPrivacy (%2$s). Scriptlets följer med appen som en separat datafil.</string>
+    <string name="about_ubo_licence_button">Licenstexten för uBlock Origin</string>
+    <string name="about_licence_webview">Webbsidorna ritas av Android System WebView, som bygger på Chromium (BSD-3-Clause och andra licenser, %1$s). AndroidX, Material Components och de Rust-paket som används har licenserna Apache-2.0 eller MIT.</string>
+    <string name="about_no_extensions">Ferrite för Android har inga tillägg och ingen koppling till lösenordshanterare.</string>
+    <string name="licence_not_found">Licenstexten hittades inte.</string>
+
+    <!-- Sync -->
+    <string name="sync_title">Synk</string>
+    <string name="sync_preference_summary">Bokmärken, historik, flikar och inställningar mellan dina enheter.</string>
+    <string name="sync_about">Dina enheter synkar direkt med varandra, bara på ditt hemnätverk. Det finns inget konto och ingen server, och allt som skickas mellan dem är krypterat. Välj att lägga till en enhet i Ferrites synkinställningar på datorn för att visa en parkopplingskod.</string>
+    <string name="sync_unavailable">Synk finns inte i den här versionen.</string>
+    <string name="sync_pair_category">Lägg till en enhet</string>
+    <string name="sync_scan">Skanna QR-kod</string>
+    <string name="sync_scan_summary">Rikta kameran mot koden på datorn.</string>
+    <string name="sync_scan_prompt">Skanna koden som Ferrite visar på datorn</string>
+    <string name="sync_camera_needed">Kamerabehörighet behövs för att skanna. Du kan också ange koden.</string>
+    <string name="sync_enter_code">Ange kod</string>
+    <string name="sync_enter_code_summary">Klistra in texten som visas med QR-koden.</string>
+    <string name="sync_pair">Para ihop</string>
+    <string name="sync_pairing">Parar ihop …</string>
+    <string name="sync_paired_with">Ihopparad med %1$s</string>
+    <string name="sync_devices">Enheter</string>
+    <string name="sync_no_devices">Inga ihopparade enheter.</string>
+    <string name="sync_connected">Ansluten</string>
+    <string name="sync_connected_synced">Ansluten, synkad %1$s</string>
+    <string name="sync_last_synced">Inte ansluten, synkad %1$s</string>
+    <string name="sync_never">Inte ansluten, inte synkad än</string>
+    <string name="sync_remove_title">Ta bort %1$s?</string>
+    <string name="sync_remove_message">Den slutar synka med den här telefonen. Det som redan har synkats finns kvar på båda.</string>
+    <string name="sync_remove">Ta bort</string>
+    <string name="sync_what">Vad som synkas</string>
+    <string name="sync_open_tabs">Öppna flikar</string>
+    <string name="sync_background">Ta emot sidor i bakgrunden</string>
+    <string name="sync_background_summary">Ungefär var 15:e minut på wifi letar Ferrite efter sidor som skickats till den här telefonen och visar dem som aviseringar.</string>
+    <string name="sync_notifications_needed">Utan behörighet för aviseringar väntar sidorna tills du öppnar Ferrite.</string>
+    <string name="sync_now">Synka nu</string>
+    <string name="sync_now_started">Synkar</string>
+    <string name="sync_channel">Sidor från dina enheter</string>
+    <string name="sync_page_from">Sida från %1$s</string>
+    <string name="sync_unknown_device">en annan enhet</string>
+    <string name="sync_remote_tabs">Flikar från andra enheter</string>
+    <string name="sync_no_remote_tabs">Inga öppna flikar från andra enheter än.</string>
+    <string name="sync_send_to_device">Skicka till enhet</string>
+    <string name="sync_sent_to">Skickat till %1$s</string>
+    <string name="sync_will_send">Skickas när %1$s går att nå</string>
+    <string name="sync_error_unreachable">Det gick inte att nå datorn. Kontrollera att båda är på samma nätverk och att koden fortfarande visas där.</string>
+    <string name="sync_error_refused">Datorn godtog inte koden. Visa en ny där och försök igen.</string>
+    <string name="sync_error_not_a_code">Det är inte en parkopplingskod från Ferrite</string>
+    <string name="sync_error_other">Något gick fel med synken.</string>
+    <string name="sync_licences">Synken använder snow samt paketen från RustCrypto och Dalek (MIT, Apache-2.0 eller BSD-3-Clause). QR-koder skannas med ZXing och zxing-android-embedded (Apache-2.0, https://github.com/journeyapps/zxing-android-embedded).</string>
+</resources>

@@ -73,6 +73,9 @@ android {
         abortOnError = true
         warningsAsErrors = false
         checkReleaseBuilds = true
+        // Every text comes from resources and every one is translated. Fatal, so that
+        // assembleRelease (lintVital) stops on them too.
+        fatal += listOf("MissingTranslation", "ExtraTranslation", "HardcodedText")
     }
 }
 

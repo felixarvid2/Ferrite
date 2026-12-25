@@ -140,6 +140,14 @@ Emulator test: `./gradlew connectedDebugAndroidTest` (needs a device/emulator). 
 there; `ci/emulator-test.sh` (after `cargo build --release --example sync_peer` in `rust/`) runs the tests
 with a sync peer on the computer that runs the emulator.
 
+## Languages
+
+English and Swedish. Every text comes from `res/values/strings.xml`, with the same names in
+`res/values-sv/`; texts that stay the same in all languages are `translatable="false"`. Lint stops the
+build on a missing or extra translation and on text written into a layout; `LocalizationTest` checks
+`res/xml`, which lint does not. A new language needs its `values-*` folder and a line in
+`res/xml/locales_config.xml` (Android 13+: the app's own language setting).
+
 ## CI and releases
 
 `.github/workflows/ferrite-android.yml` runs on pushes and pull requests touching `android/**`,
