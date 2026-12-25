@@ -261,14 +261,12 @@ wrap_download_handler! {
 
     impl DownloadHandler {
         fn can_download(&self, browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> ::std::os::raw::c_int {
-            // No downloads from tabs the AI controls: a page the AI visits
-            // must not put files on the user's disk.
             let id = browser.map(|b| b.identifier()).unwrap_or(-1);
-            if super::mcp::controlled_browser(id) {
+            if super::mcp::may_download(id) {
+                1
+            } else {
                 tracing::info!("refused a download from an AI-controlled tab");
                 0
-            } else {
-                1
             }
         }
 

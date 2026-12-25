@@ -10,8 +10,15 @@ Chromium 158.0.8127.108). Linux x86_64 and arm64, plus an Android APK.
   goose, the same agent as the terminal and file manager, about the page or the selection. Open it with
   Ctrl+Shift+A, the toolbar button or the menu. Nothing is sent until you ask. Then the question and the
   page's title, address, selection and visible text are sent, unless you untick the page, with passwords,
-  keys and the `[privacy]` patterns removed. Each tool use needs "Allow once" or "Deny". Without the
-  config file there is no panel.
+  keys and the `[privacy]` patterns removed. Each tool use of goose's own needs "Allow once" or "Deny".
+  Without the config file there is no panel.
+- Agent control, off by default: the switch "Let the agent control the browser" in the panel lets goose
+  open pages, click and type in a window of its own, or in a tab you hand over ("Hand over this tab").
+  Ferrite asks before each of these actions, and you can allow one kind for the conversation. Reading,
+  waiting and closing are not asked about. Needs goose with `loadSession` and HTTP
+  MCP support. The switch ends with the conversation.
+- AI control (MCP): a snapshot could contain the value of a password field that had no label. It never does
+  now. A tab opened by a page that an AI controls can no longer download files.
 - Esc leaves a page's full screen. CEF left this to the app, so Ferrite did not leave it before.
 
 ## New in 0.6.1

@@ -108,7 +108,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
     json!({
         "win": win,
         "private": w.private,
-        "ai_window": w.ai,
+        "ai_window": w.ai.is_some(),
         "edition": if ferrite_mcp::edition::MCP_EDITION { "mcp" } else { "standard" },
         "theme": s.settings.theme,
         "color_theme": s.settings.color_theme,
@@ -126,7 +126,7 @@ pub fn window_snapshot(s: &State, win: WinId) -> Value {
             if t.ai == Control::None { s.passwords.count_for(&t.url) } else { 0 }
         }),
         "pass_save": passwords::prompt_json(s, w.active),
-        "agent": super::agent::offered(w.private, w.ai).then_some(w.agent.open),
+        "agent": super::agent::offered(w.private, w.ai.is_some()).then_some(w.agent.open),
         "maximized": w.window.as_ref().is_some_and(|w| w.is_maximized() != 0),
     })
 }
@@ -229,6 +229,7 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
                 BrowserRef::Tab(t) => Some(t),
                 BrowserRef::Ui(_) | BrowserRef::Agent(_) => active,
             } {
+                super::mcp::user_navigates(s, tab);
                 tabs::load_url(s, tab, &url);
             }
             Value::Null
@@ -523,10 +524,13 @@ pub fn handle(s: &mut State, browser_id: i32, command: &str, args: Value) -> Res
             }
             if (s.settings.theme, s.settings.color_theme) != before_look {
                 super::theme::apply_to_context(s, None);
-                for ctx in [s.private_context.clone(), s.ai_context.clone()]
-                    .into_iter()
-                    .flatten()
-                {
+                let contexts: Vec<_> = s
+                    .private_context
+                    .iter()
+                    .chain(s.ai_contexts.values())
+                    .cloned()
+                    .collect();
+                for ctx in contexts {
                     super::theme::apply_to_context(s, Some(&ctx));
                 }
             }

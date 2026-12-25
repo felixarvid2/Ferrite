@@ -147,6 +147,18 @@ conversation", copy, one conversation per window, a private window without the p
 hiding it, vertical tabs, light, dark and green themes, goose down, a wrong secret, and no
 `agent.toml`. About 480 question and stop rounds ended without the panel getting stuck.
 
+### Agent control (LFS systems)
+
+Checked in the real browser under Xvfb with goose 1.62.0 in modes approve and auto, driven by a scripted
+model: approvals, deny, allow for this conversation, hand over and take back, a changed page, stop while a
+question is open, switching off, New conversation, a closed panel reopened for a question, the port closed
+afterwards, requests refused without the token, with a foreign Host, with an Origin, or from a web page,
+and an MCP client and the agent not seeing each other's tabs. Also: goose killed during a conversation
+(control ends), a page that hangs during Stop (the old click is not done later), typing in the panel while the
+agent clicks, back and reload in a handed-over tab, clicks in shadow DOM and on styled checkboxes, a password
+field without a label (its value could appear in a snapshot before 0.7.0), and downloads refused in a popup of a
+handed-over tab and in what is left of the agent's window (seen in the log, as Playwright takes over downloads).
+
 ### Ad blocking (scriptlets and YouTube rules)
 
 - Local mock YouTube watch page (rules rewritten from youtube.com to
@@ -451,7 +463,7 @@ phone.
   (before and after this feature), so the refusal on AI tabs is verified through its log line only. Real
   sites with iframes, shadow DOM, consent walls and heavy single-page apps; Wayland.
 
-- Agent panel: a real goose with a real model (only a stand-in was used), Wayland, screen readers.
+- Agent panel: a real model behind goose (goose 1.62.0 ran with a scripted model), Wayland, screen readers.
 
 ## Known limitations
 
@@ -461,6 +473,8 @@ phone.
 - The interface is in English only.
 - Only http(s) and file pages can be shared.
 - A DNS lookup of a host name in `[goose] host` has no time limit.
+- Agent control: screenshots cannot be redacted, unlike text. If goose's service has `HTTP_PROXY` set
+  without `NO_PROXY` for 127.0.0.1, its calls to Ferrite go to that proxy (LFS sets no proxy).
 
 ### Media and DRM
 

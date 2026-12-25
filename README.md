@@ -62,7 +62,7 @@ Without the config file there is no button, menu item or shortcut.
   removed first. If the privacy rules cannot be read, nothing is sent. "Show what was sent" shows the
   exact prompt. Files under `never_read` and Ferrite's own pages are never shared. The footer names
   the provider that gets the question, or says that it is answered on this computer (`ai-local`).
-- **Tools**: each use needs your approval, "Allow once" or "Deny". There is no "always allow", because
+- **goose's own tools**: each use needs your approval, "Allow once" or "Deny". There is no "always allow", because
   page text can try to trick the agent. Allow does nothing for the first 500 ms after the prompt
   appears.
 - **Conversations**: one per window, on its own connection. It is kept while the panel is closed.
@@ -70,8 +70,30 @@ Without the config file there is no button, menu item or shortcut.
   goose keeps its conversations on disk; Ferrite does not save any of them.
 - **Answers**: Markdown, shown without HTML. Images are never loaded. Only http(s) links are clickable;
   they open in a new tab, and the host is shown when the link text hides it.
-- The agent cannot see or control the browser through this panel. That is MCP, which is separate
-  (see below).
+- **Control the browser** (switch "Let the agent control the browser", off at the start): the agent
+  gets a window of its own, marked like the AI window of MCP, without your logins. It lasts for this
+  conversation only: "New conversation" or closing the window ends it. It works only for an agent on
+  this computer (a loopback address), and from the next question on. "New conversation" gives the agent
+  a new window and new cookies; the old window stays open for you, but the agent no longer has it.
+- **Hand over a tab**: "Hand over this tab" in the panel, or "Let the agent control this tab" in the
+  tab's menu, gives the agent that tab only, where it acts as you. "Take back" ends it. The bar and the
+  AI badge are the same as for MCP.
+- **Questions**: Ferrite asks you before the agent opens a page, clicks or types, whatever mode goose
+  runs in. The card names the element and the site, and shows the address or the text typed. Choose
+  Deny (focused), Allow once, or Allow for this conversation. The last covers one kind (opening pages,
+  or clicking and typing) in the agent's own window, or on one site in one handed-over tab; the panel
+  shows what is allowed, and "Ask again" takes it back. No answer within
+  4 minutes means denied. If the element or the site changed while you decided, nothing is done. An
+  element covered by another is not clicked.
+- Reading (snapshot, screenshot, list tabs), waiting and closing are not asked about, nor back, forward
+  and reload in the agent's own window (in a tab you handed over they are). Text is redacted by the same rules as a shared page. Screenshots cannot be redacted.
+- **Stop** denies what is waiting and refuses calls that arrive late, also after the next question.
+  The tools work only while a question is being answered. If the connection to goose is lost, the
+  conversation is over and the switch is off again.
+- The agent never changes which of your tabs is in front, and does not take the keyboard from you.
+- The agent has the tools of Ferrite's MCP server, less `evaluate`. Settings, internal pages, downloads,
+  permissions and Proton Pass stay closed to AI-controlled tabs, as with MCP. Nor can a tab that such a
+  page opened download anything, until you go somewhere else in it.
 
 ## Controlling Ferrite from an AI (MCP)
 
@@ -116,9 +138,11 @@ How it works and what it can do:
   with a random id per response, and password field values are never included. Clients and models
   should treat it as data, not instructions (prompt injection is the main risk of letting an AI browse).
 - **Transport**: MCP on stdio to `ferrite-mcp`, which talks to the browser over a Unix socket in the
-  profile directory (`mcp.sock`, mode 0600, same user only). There is no TCP or HTTP listener, so web
-  pages cannot reach it. Set `FERRITE_MCP_SOCKET` (for both programs) to use another path if the default
-  is too long for a Unix socket. The AppImage runs from a temporary mount: use the `.deb` or a bundle
+  profile directory (`mcp.sock`, mode 0600, same user only). For the MCP setting there is no TCP or HTTP
+  listener, so web pages cannot reach it. Agent control in the panel uses a local HTTP listener on
+  127.0.0.1, with a secret token, from when it is turned on until the conversation ends (see "Asking the
+  system's agent"). Set `FERRITE_MCP_SOCKET` (for both programs) to use another path if the default is too
+  long for a Unix socket. The AppImage runs from a temporary mount: use the `.deb` or a bundle
   for a stable `ferrite-mcp` path.
 - **Protocol**: current MCP revision 2026-07-28 (stateless, `server/discover`) and the handshake-based
   revisions 2025-11-25 down to 2024-11-05. Tools only.

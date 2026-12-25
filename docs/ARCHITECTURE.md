@@ -102,6 +102,7 @@ see `resources/adblock/README.md`.
 
 ```
 MCP client --stdio--> ferrite-mcp --Unix socket (profile/mcp.sock, 0600)--> browser (mcp.rs)
+agent (goose) --HTTP on 127.0.0.1, bearer token--> browser (drive.rs, mcp/src/http.rs)
 ```
 
 - `ferrite-mcp` answers the MCP protocol itself (`mcp/src/rpc.rs`: the stateless 2026-07-28 revision and the
@@ -113,8 +114,12 @@ MCP client --stdio--> ferrite-mcp --Unix socket (profile/mcp.sock, 0600)--> brow
   never touches CEF or `State`: each step is a closure posted to the UI thread whose result returns over a
   channel, with timeouts and `catch_unwind`. The UI thread never waits for them.
 - Two kinds of controlled tabs (`Tab::ai`): `Own` (opened by the AI in an AI window: `Win::ai`, in-memory
-  request context `State::ai_context`, `db_for` is the in-memory DB, skipped by the session) and `Shared`
+  request context in `State::ai_contexts`, `db_for` is the in-memory DB, skipped by the session) and `Shared`
   (a user tab handed over from the tab menu, normal profile context). Popups of an `Own` tab stay `Own`.
+- Owners (`Who` in `browser/mcp.rs`): each AI-controlled tab belongs to `Client` (MCP clients on the
+  socket), `Agent(window)` (the panel's agent, see Agent panel) or `Past` (a conversation that has
+  ended). Owners never see each other's tabs, and each has its own in-memory cookie context. The MCP
+  setting and the agent switch are independent.
 - Every call re-checks on the UI thread (`mcp::check`): MCP enabled, tab controlled, not in a private
   window, live main-frame URL is http(s) or `about:blank`; the answer is checked again before returning.
   `on_before_browse` asks `mcp::navigation_ok` (AI-owned tabs cannot leave the web; a handed-over tab that
@@ -139,7 +144,7 @@ MCP edition (`core/src/agent/setup.rs`). Its source is `app/src/browser/agent.rs
   commands, and no other caller may call them.
 - **Connection**: `core/src/agent/link.rs` runs the WebSocket to `goose serve` on its own thread,
   sleeping in `poll(2)` until goose sends something or a command arrives. Events go back to the UI
-  thread. `acp.rs` speaks JSON-RPC (`initialize`, `session/new`, `session/prompt`). Each tool
+  thread. `acp.rs` speaks JSON-RPC (`initialize`, `session/new`, `session/load`, `session/prompt`). Each tool
   approval shown has an id of its own, and the panel's answer names it, so a click cannot allow a
   request that has just replaced the one on screen.
 - **Reading the page**: when the user asks, the UI thread creates the isolated world `ferrite-agent`
@@ -150,6 +155,25 @@ MCP edition (`core/src/agent/setup.rs`). Its source is `app/src/browser/agent.rs
 - **Redaction and prompt**: `core/src/agent/redact.rs` removes secrets and the `[privacy]` patterns,
   and `question.rs` wraps the page text in `untrusted_web_content` markers with a random id. If the
   privacy rules cannot be read, nothing is sent.
+- **Control** (`browser/drive.rs`): the switch "Let the agent control the browser" is off at the start
+  and lasts for one conversation. Once it is turned on, the browser serves MCP over HTTP for that
+  conversation only: `mcp/src/http.rs` on 127.0.0.1, a port the OS picks, path `/mcp`, and a 256-bit random token that
+  goose gets in `Authorization: Bearer`. `Host` must be exactly `127.0.0.1:<port>`, any `Origin` is
+  refused, no CORS header is sent, and size, time and connection limits apply (at most 8 connections).
+  The URL and token go to goose in ACP `session/new`, or `session/load` for a conversation already going
+  (its replayed history is ignored). goose runs as another user and cannot reach the MCP socket, which is
+  why this path exists. goose keeps the token in its session database; the server ends with the
+  conversation, so the token is worthless afterwards.
+- The tools are those of `mcp/src/rpc.rs` `Offer` (the MCP tools less `evaluate`), owned by
+  `Who::Agent(window)`. Each open, click or type waits for an answer on its card (`drive.rs`; 4 minutes,
+  then denied), unless that kind was allowed for the conversation, and is checked again against the element
+  and site the user saw. In a handed-over tab back, forward and reload are asked about too. `may_act` is
+  asked at every step of a call and compares the question it belongs to (`Chat::round`), so a call that hung
+  during Stop is not finished later. goose's own request to use a `ferrite` tool is answered without asking, since
+  Ferrite asks when the tool runs. After Stop and while the switch is off every call is refused; "New
+  conversation", a lost connection and closing the window also end the grants, take back the tabs and close
+  the port. The panel needs
+  a goose with `loadSession` and HTTP MCP support, and says so otherwise.
 
 ## Internal pages and IPC
 

@@ -348,7 +348,7 @@ function render(text) {
 window.ferriteMarkdown = render;
 
 // ---------------------------------------------------------------- state
-const state = { entries: [], status: "off", permission: null, provider: null, page: null, theme: "dark", color: "default" };
+const state = { entries: [], status: "off", permission: null, provider: null, page: null, control: null, theme: "dark", color: "default" };
 let loaded = false;          // the first update has arrived
 let share = true;            // the user's wish to send the page with questions
 let asking = false;          // an agent_ask is on its way
@@ -372,7 +372,7 @@ function onAgent(u) {
     for (const e of u.entries) state.entries.push(e);
     dirtyFrom = Math.min(dirtyFrom, from);
   }
-  for (const k of ["status", "permission", "provider", "page"]) if (u[k] !== undefined) state[k] = u[k];
+  for (const k of ["status", "permission", "provider", "page", "control"]) if (u[k] !== undefined) state[k] = u[k];
   if (u.theme !== undefined) { state.theme = u.theme; applyTheme(); }
   if (u.color_theme !== undefined) document.documentElement.dataset.color = u.color_theme;
   schedule();
@@ -448,13 +448,20 @@ function renderPermission() {
   const hadFocus = card.contains(document.activeElement);
   card.hidden = !p;
   if (!p) { if (hadFocus) input.focus(); return; }
+  // What the browser asks for itself can be allowed for the conversation.
+  const more = p.remember != null, browser = !!p.browser;
+  $("perm-head").textContent = browser ? "The agent wants to use the browser" : "The agent wants to use a tool";
   $("perm-title").textContent = visible(p.title);
-  $("perm-args").textContent = visible(typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments, null, 2));
+  const args = visible(typeof p.arguments === "string" ? p.arguments : JSON.stringify(p.arguments, null, 2));
+  $("perm-args").textContent = args;
+  $("perm-args").hidden = !args;
+  $("perm-remember").hidden = $("always").hidden = !more;
+  $("perm-remember").textContent = more ? "For this conversation: " + visible(p.remember) + "." : "";
   $("perm-args").scrollTop = 0;
   shownAt = performance.now();
-  const allow = $("allow");
-  allow.setAttribute("aria-disabled", "true");
-  setTimeout(() => { if (performance.now() - shownAt >= ALLOW_DELAY) allow.removeAttribute("aria-disabled"); }, ALLOW_DELAY + 10);
+  const allow = [$("allow"), $("always")];
+  for (const b of allow) b.setAttribute("aria-disabled", "true");
+  setTimeout(() => { if (performance.now() - shownAt >= ALLOW_DELAY) for (const b of allow) b.removeAttribute("aria-disabled"); }, ALLOW_DELAY + 10);
   $("deny").focus();
 }
 
@@ -465,6 +472,20 @@ function renderShare() {
   $("share-page").textContent = p ? [p.title, p.host].filter(Boolean).join(" · ") : "No page";
   button.title = p ? [p.title, p.host].filter(Boolean).join("\n") : "";
   $("share-state").textContent = p && !ok && p.why ? p.why : on ? "This page is sent with your question" : "The page is not sent";
+}
+
+function renderControl() {
+  const c = state.control || {}, button = $("control"), on = !!c.on;
+  button.disabled = !loaded || (!on && !!c.why);
+  button.setAttribute("aria-checked", String(on));
+  const allowed = on && c.allowed || [];
+  $("control-state").textContent = on ? "In its own window, without your logins. " + (allowed.length ? "It asks, except about what you have allowed." : "It asks before it opens, clicks or types.")
+    : c.why || "Off: it cannot open, click or type anything";
+  $("allowed").hidden = !allowed.length;
+  $("allowed-text").textContent = "Allowed: " + visible(allowed.join("; "));
+  $("hand").hidden = !on || c.handed == null;
+  $("hand-text").textContent = c.handed ? "It may also use this tab, as you" : "It cannot use this tab";
+  $("hand-over").textContent = c.handed ? "Take back" : "Hand over this tab";
 }
 
 function renderControls() {
@@ -485,6 +506,7 @@ function flush() {
   if ($("pending-text").textContent !== label) $("pending-text").textContent = label;
   $("empty").hidden = !loaded || state.entries.length > 0 || busy();
   renderShare();
+  renderControl();
   renderControls();
   renderPermission();
   $("foot").textContent = !loaded ? "" : state.provider ? "Sent to " + state.provider + ". Nothing is sent until you ask." : "Answered on this computer.";
@@ -544,16 +566,19 @@ addEventListener("resize", grow);
 $("send").onclick = () => { if (busy()) send("agent_stop"); else submit(); };
 for (const b of $("ready").children) b.onclick = () => ask(b.dataset.prompt, true, true);
 $("share").onclick = () => { share = !share; renderShare(); };
+$("control").onclick = () => send("agent_control", { on: !(state.control && state.control.on) });
+$("ask-again").onclick = () => send("agent_ask_again");
+$("hand-over").onclick = () => { const c = state.control; if (c) send("agent_hand_over", { tab: c.tab, on: !c.handed }); };
 $("new").onclick = () => { stick = true; send("agent_new"); input.focus(); };
 $("close").onclick = () => send("agent_close");
 
-async function answer(allow) {
+async function answer(allow, remember) {
   const p = state.permission;
   if (!p) return;
   state.permission = null;
   renderPermission();
   schedule();
-  try { await api("agent_answer", { id: p.id, allow }); } catch (e) {
+  try { await api("agent_answer", { id: p.id, allow, remember: !!remember }); } catch (e) {
     showError(e);
     if (!state.permission) { state.permission = p; schedule(); }
   }
@@ -561,6 +586,7 @@ async function answer(allow) {
 $("deny").onclick = () => answer(false);
 // A click or Enter already on its way when the card appears must not allow.
 $("allow").onclick = () => { if (performance.now() - shownAt >= ALLOW_DELAY) answer(true); };
+$("always").onclick = () => { if (performance.now() - shownAt >= ALLOW_DELAY) answer(true, true); };
 
 document.addEventListener("contextmenu", e => {
   if (e.target.closest("input, textarea")) return;

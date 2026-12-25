@@ -41,7 +41,7 @@ pub struct TabInit {
 pub struct WindowInit {
     pub private: bool,
     /// The AI window (isolated context, marked), see `mcp.rs`.
-    pub ai: bool,
+    pub ai: Option<super::mcp::Who>,
     pub tabs: Vec<TabInit>,
     pub active: usize,
     pub bounds: Option<Rect>,
@@ -57,7 +57,7 @@ impl WindowInit {
         };
         WindowInit {
             private,
-            ai: false,
+            ai: None,
             tabs: urls
                 .into_iter()
                 .map(|url| TabInit {
@@ -117,7 +117,7 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
     // [tab sidebar | content | agent panel] in a horizontal box below the toolbar.
     let mut side_view = None;
     let mut row = None;
-    if s.settings.vertical_tabs || agent::offered(init.private, init.ai) {
+    if s.settings.vertical_tabs || agent::offered(init.private, init.ai.is_some()) {
         row = panel_create(None);
     }
     let layout = row.as_ref().and_then(|row| {
@@ -139,7 +139,11 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             Some(&mut side_delegate),
         );
         if let Some(side) = side {
-            side.set_background_color(theme::frame_color(&s.settings, init.private, init.ai));
+            side.set_background_color(theme::frame_color(
+                &s.settings,
+                init.private,
+                init.ai.is_some(),
+            ));
             row.add_child_view(Some(&mut View::from(&side)));
             side_view = Some(side);
         }
@@ -211,9 +215,9 @@ pub fn open_window(s: &mut State, init: WindowInit) -> Option<WinId> {
             height: 0,
         }),
         init.maximized,
-        window_name(init.private, init.ai),
+        window_name(init.private, init.ai.is_some()),
         (!s.settings.system_titlebar)
-            .then(|| theme::frame_color(&s.settings, init.private, init.ai)),
+            .then(|| theme::frame_color(&s.settings, init.private, init.ai.is_some())),
     );
     install_linux_window_properties(&mut delegate);
     let window = window_create_top_level(Some(&mut delegate));
@@ -240,11 +244,11 @@ fn prepare_close(s: &mut State, win: WinId) {
     if w.closing {
         return;
     }
-    let private = w.private || w.ai;
+    let private = w.private || w.ai.is_some();
     let others = s
         .windows
         .values()
-        .filter(|o| o.id != win && !o.private && !o.ai && !o.closing)
+        .filter(|o| o.id != win && !o.private && o.ai.is_none() && !o.closing)
         .count();
     if !private && others == 0 {
         super::session::save(s, true);
@@ -272,13 +276,15 @@ fn window_destroyed(s: &mut State, win: WinId) {
     if let Some(b) = &w.ui_browser {
         s.browsers.remove(&b.identifier());
     }
-    if !s.windows.values().any(|w| w.ai) {
-        s.ai_context = None;
-    }
+    let windows = &s.windows;
+    s.ai_contexts
+        .retain(|who, _| windows.values().any(|w| w.ai == Some(*who)));
+    // The conversation in its panel ended with it.
+    super::drive::end(s, win);
     if !s.windows.values().any(|w| w.private) {
         s.private_context = None;
     }
-    if !s.windows.values().any(|w| w.private || w.ai) {
+    if !s.windows.values().any(|w| w.private || w.ai.is_some()) {
         // Forget private browsing traces kept in memory.
         if let Ok(db) = ferrite_core::db::Database::open_in_memory() {
             s.private_db = db;
@@ -305,7 +311,7 @@ pub fn update_title(s: &State, win: WinId) {
             }
         })
         .unwrap_or_default();
-    let suffix = window_name(w.private, w.ai);
+    let suffix = window_name(w.private, w.ai.is_some());
     let full = if title.is_empty() {
         suffix.to_string()
     } else {
@@ -388,6 +394,14 @@ pub fn show_agent(s: &mut State, win: WinId, open: bool) {
         window.layout();
     }
     s.mark_dirty(win);
+}
+
+/// Bring a window to the front.
+pub fn raise(s: &mut State, win: WinId) {
+    if let Some(window) = s.windows.get(&win).and_then(|w| w.window.clone()) {
+        window.activate();
+        window.bring_to_top();
+    }
 }
 
 pub fn toggle_fullscreen(s: &mut State, win: WinId) {

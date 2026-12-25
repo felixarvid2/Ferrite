@@ -76,24 +76,28 @@ body { display: flex; flex-direction: column; border-left: 1px solid var(--line)
 #permission h2 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; }
 #perm-title { overflow: auto; max-height: 80px; overflow-wrap: anywhere; margin-bottom: 6px; user-select: text; }
 #perm-args { margin: 0; max-height: 160px; overflow: auto; background: var(--bg); }
-#perm-warn { margin: 8px 0; font-size: 12px; color: var(--fg2); }
+#perm-warn, #perm-remember { margin: 8px 0; font-size: 12px; color: var(--fg2); }
 .perm-buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-#allow[aria-disabled="true"] { opacity: .45; }
+#allow[aria-disabled="true"], #always[aria-disabled="true"] { opacity: .45; }
 #error { margin-top: 8px; font-size: 12.5px; color: var(--danger); overflow-wrap: anywhere; }
 
 #composer { padding-top: 8px; }
-#share { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; padding: 5px 9px; text-align: left; cursor: pointer;
+.check { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 8px; padding: 5px 9px; text-align: left; cursor: pointer;
   background: none; border: 1px solid var(--line); border-radius: var(--radius-sm); }
-#share:hover:enabled { background: var(--hover); }
-#share:disabled { cursor: default; color: var(--fg2); }
-#share .box { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border: 1px solid var(--border-strong); border-radius: 4px; }
-#share .box .ag-i { width: 12px; height: 12px; stroke-width: 2.2; visibility: hidden; }
-#share[aria-checked="true"] .box { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-#share[aria-checked="true"] .box .ag-i { visibility: visible; }
-#share:disabled .box { opacity: .4; }
-.share-text { display: flex; flex-direction: column; min-width: 0; }
-#share-page { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#share-state { font-size: 11.5px; color: var(--fg2); overflow-wrap: anywhere; }
+.check:hover:enabled { background: var(--hover); }
+.check:disabled { cursor: default; color: var(--fg2); }
+.check .box { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border: 1px solid var(--border-strong); border-radius: 4px; }
+.check .box .ag-i { width: 12px; height: 12px; stroke-width: 2.2; visibility: hidden; }
+.check[aria-checked="true"] .box { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.check[aria-checked="true"] .box .ag-i { visibility: visible; }
+.check:disabled .box { opacity: .4; }
+.check-text { display: flex; flex-direction: column; min-width: 0; font-size: 12.5px; }
+#share-page { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#share-state, #control-state { font-size: 11.5px; color: var(--fg2); overflow-wrap: anywhere; }
+.under { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; padding-left: 34px; font-size: 11.5px; color: var(--fg2); }
+.under[hidden] { display: none; }
+.under span { min-width: 0; overflow-wrap: anywhere; }
+.under .btn { flex: none; }
 .ask { display: flex; align-items: flex-end; gap: 8px; }
 #input { flex: 1; min-width: 0; resize: none; overflow-y: hidden; font: inherit; line-height: 20px; color: var(--fg); background: var(--bg2);
   border: 1px solid var(--border-strong); border-radius: var(--ctl-r); padding: 7px 10px; height: 36px; outline: none; }

@@ -1,13 +1,13 @@
 //! The conversation as it is shown, and what is to be done with it. No IO: the
 //! caller owns the Link and passes its events here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
-use ferrite_mcp::policy;
+use ferrite_mcp::{policy, tools};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::acp::{Command, Event, Permission};
+use super::acp::{Browser, Command, Event, Permission, Verdict, BROWSER};
 use super::question::{self, Page};
 use super::redact::Redactor;
 
@@ -59,12 +59,16 @@ pub enum Do {
 }
 
 /// What the agent's session has been told.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Memory {
     /// The rules have not been sent.
     first: bool,
     /// The page part last sent; "" for "no page"; None: never had one.
     told: Option<String>,
+    /// Whether it may control the browser, as last told.
+    control: Option<bool>,
+    /// It was given the browser once, and so still has its tools.
+    had_control: bool,
     nonce: String,
 }
 
@@ -73,22 +77,56 @@ impl Memory {
         Self {
             first: true,
             told: None,
+            control: None,
+            had_control: false,
             nonce: policy::nonce(),
         }
     }
+}
+
+/// Something to be allowed or denied.
+#[derive(Debug)]
+struct Ask {
+    id: u64,
+    title: String,
+    arguments: String,
+    /// What "allow for this conversation" would cover.
+    remember: Option<String>,
+    from: Asker,
+}
+
+#[derive(Debug)]
+enum Asker {
+    Goose(Permission),
+    /// The browser itself, before it does what the agent wants.
+    Browser(u64),
+}
+
+/// Whether goose's title of a tool call ("ferrite: open tab · https://…") is
+/// that of one of the browser's own tools.
+fn is_browser_tool(title: &str) -> bool {
+    title
+        .split(" · ")
+        .next()
+        .and_then(|t| t.strip_prefix(BROWSER)?.strip_prefix(": "))
+        .is_some_and(|t| tools::is_tool(&t.replace(' ', "_")))
 }
 
 #[derive(Debug)]
 pub struct Chat {
     pub status: Status,
     entries: Vec<Entry>,
-    /// The one shown, with its id.
-    permission: Option<(u64, Permission)>,
-    /// The id of the last one shown.
-    permissions: u64,
+    /// The first one is shown, the others wait for their turn.
+    asks: VecDeque<Ask>,
+    /// The id of the last one.
+    last_ask: u64,
+    /// Goes up with every question and every Stop.
+    round: u64,
     /// A prompt asked before the session was open.
     waiting: Option<String>,
     memory: Memory,
+    /// As it was before the question being answered, in case that is never sent.
+    before: Option<Memory>,
     /// toolCallId -> its place in `entries`.
     tools: HashMap<String, usize>,
     /// A session has been open, and then lost.
@@ -115,10 +153,12 @@ impl Chat {
         Self {
             status: Status::Off,
             entries: Vec::new(),
-            permission: None,
-            permissions: 0,
+            asks: VecDeque::new(),
+            last_ask: 0,
+            round: 0,
             waiting: None,
             memory: Memory::new(),
+            before: None,
             tools: HashMap::new(),
             opened: false,
             forgotten: false,
@@ -134,7 +174,7 @@ impl Chat {
         self.waiting.is_some() || self.status == Status::Working
     }
 
-    /// `page` None: nothing is shared.
+    /// `page` None: nothing is shared. `browser`: the agent may control it.
     pub fn ask(
         &mut self,
         question: &str,
@@ -142,6 +182,7 @@ impl Chat {
         redactor: &Redactor,
         locale: Option<&str>,
         ready_made: bool,
+        browser: Option<Browser>,
     ) -> Option<Do> {
         if self.busy() || question.trim().is_empty() {
             return None;
@@ -159,9 +200,15 @@ impl Chat {
             (None, Some(told)) if !told.is_empty() => Some(String::new()),
             (None, _) => None,
         };
+        // It may have got the browser even if the question gets no further.
+        self.memory.had_control |= browser.is_some();
+        self.before = Some(self.memory.clone());
+        let told = self.memory.control.replace(browser.is_some());
+        let control = (told != self.memory.control).then_some(browser.is_some());
         let prompt = question::prompt(
             &shown,
             news.as_deref(),
+            control,
             self.memory.first,
             locale,
             ready_made,
@@ -177,10 +224,14 @@ impl Chat {
         });
         self.answered = 0;
         self.stopping = false;
+        self.round += 1;
         match self.status {
             Status::Ready => {
                 self.set_status(Status::Working);
-                Some(Do::Send(Command::Prompt(prompt)))
+                Some(Do::Send(Command::Prompt {
+                    text: prompt,
+                    browser,
+                }))
             }
             status => {
                 self.waiting = Some(prompt);
@@ -188,6 +239,73 @@ impl Chat {
                 (status == Status::Off).then_some(Do::Connect)
             }
         }
+    }
+
+    /// Whether the agent is at work on a question, and has not been stopped.
+    pub fn at_work(&self) -> bool {
+        self.status == Status::Working && !self.stopping
+    }
+
+    /// Which question this is. What was asked for in one is not done in the next.
+    pub fn round(&self) -> u64 {
+        self.round
+    }
+
+    /// The browser asks before it does something for the agent. The answer
+    /// comes as Command::Verdict with this ticket. False: no question is being
+    /// answered, so nothing is to be done.
+    pub fn ask_browser(
+        &mut self,
+        ticket: u64,
+        title: &str,
+        arguments: &str,
+        remember: Option<&str>,
+    ) -> bool {
+        if !self.at_work() {
+            return false;
+        }
+        self.enqueue(
+            title,
+            arguments,
+            remember.map(policy::sanitize),
+            Asker::Browser(ticket),
+        );
+        true
+    }
+
+    /// The browser does not wait for this answer any longer.
+    pub fn withdraw(&mut self, ticket: u64) {
+        let at = self
+            .asks
+            .iter()
+            .position(|a| matches!(a.from, Asker::Browser(t) if t == ticket));
+        if let Some(ask) = at.and_then(|i| self.asks.remove(i)) {
+            self.state_changed = true;
+            self.note(format!("Not answered: {}", ask.title));
+        }
+    }
+
+    fn enqueue(&mut self, title: &str, arguments: &str, remember: Option<String>, from: Asker) {
+        self.last_ask += 1;
+        self.asks.push_back(Ask {
+            id: self.last_ask,
+            title: policy::sanitize(title),
+            arguments: policy::sanitize(arguments),
+            remember,
+            from,
+        });
+        self.state_changed = true;
+    }
+
+    /// Whether the agent has a session.
+    pub fn is_open(&self) -> bool {
+        self.opened
+    }
+
+    pub fn control_ended(&mut self) {
+        self.note(
+            "The conversation with the agent ended, so it no longer controls the browser.".into(),
+        );
     }
 
     pub fn problem(&mut self, text: String) {
@@ -208,7 +326,11 @@ impl Chat {
                 match self.waiting.take() {
                     Some(prompt) => {
                         self.set_status(Status::Working);
-                        send.push(Command::Prompt(prompt));
+                        // The connection was made with the browser, if it goes along.
+                        send.push(Command::Prompt {
+                            text: prompt,
+                            browser: None,
+                        });
                     }
                     None => self.set_status(Status::Ready),
                 }
@@ -216,7 +338,7 @@ impl Chat {
             Event::Lost(reason) => {
                 let asked = self.busy();
                 self.waiting = None;
-                self.permission = None;
+                send.extend(self.deny_all());
                 self.memory = Memory::new();
                 self.tools.clear();
                 self.forgotten |= std::mem::take(&mut self.opened);
@@ -242,24 +364,29 @@ impl Chat {
                     }
                 }
             }
-            Event::Permission(mut permission) => {
-                permission.title = policy::sanitize(&permission.title);
-                permission.arguments = policy::sanitize(&permission.arguments);
-                if !working || self.stopping {
-                    send.push(Command::Answer {
-                        permission,
-                        allow: false,
-                    });
+            Event::Permission(permission) => {
+                // The browser decides about its own tools when they are used,
+                // and asks the user itself. Only a session that was given the
+                // browser is sure to mean those.
+                let own = self.memory.had_control && is_browser_tool(&permission.title);
+                if !self.at_work() || own {
+                    let allow = own && self.at_work();
+                    send.push(Command::Answer { permission, allow });
                 } else {
-                    // Only one can be seen, so an older one is refused.
-                    send.extend(self.settle(false));
-                    self.permissions += 1;
-                    self.permission = Some((self.permissions, permission));
-                    self.state_changed = true;
+                    let (title, arguments) =
+                        (permission.title.clone(), permission.arguments.clone());
+                    self.enqueue(&title, &arguments, None, Asker::Goose(permission));
                 }
             }
+            Event::Unsent(why) if working => {
+                self.memory = self.before.take().unwrap_or_else(Memory::new);
+                return self.on_event(match why {
+                    Some(why) => Event::Failed(why),
+                    None => Event::Ended { stopped: true },
+                });
+            }
             Event::Ended { stopped } if working => {
-                send.extend(self.settle(false));
+                send.extend(self.deny_all());
                 self.tools.clear();
                 self.set_status(Status::Ready);
                 if stopped {
@@ -267,7 +394,7 @@ impl Chat {
                 }
             }
             Event::Failed(e) if working => {
-                send.extend(self.settle(false));
+                send.extend(self.deny_all());
                 self.tools.clear();
                 self.set_status(Status::Ready);
                 self.problem(format!(
@@ -283,6 +410,7 @@ impl Chat {
     /// Returns what is to be sent. If the status is Off afterwards, the caller
     /// drops its Link.
     pub fn stop(&mut self) -> Vec<Command> {
+        self.round += 1;
         let mut send = Vec::new();
         if self.waiting.take().is_some() {
             // It was never sent, and the connection goes too.
@@ -291,7 +419,7 @@ impl Chat {
             self.set_status(Status::Off);
             self.note("Stopped".into());
         } else if self.status == Status::Working {
-            send.extend(self.settle(false));
+            send.extend(self.deny_all());
             send.push(Command::Cancel);
             self.stopping = true;
         }
@@ -300,30 +428,50 @@ impl Chat {
 
     /// Answer the permission shown, if it still is the one with this id: a
     /// click meant for one that has been replaced must not allow the next.
-    pub fn answer(&mut self, id: u64, allow: bool) -> Option<Command> {
-        match &self.permission {
-            Some((shown, _)) if *shown == id => self.settle(allow),
+    pub fn answer(&mut self, id: u64, verdict: Verdict) -> Option<Command> {
+        match self.asks.front() {
+            Some(ask) if ask.id == id => self.settle(verdict),
             _ => None,
         }
     }
 
-    fn settle(&mut self, allow: bool) -> Option<Command> {
-        let (_, permission) = self.permission.take()?;
+    fn settle(&mut self, verdict: Verdict) -> Option<Command> {
+        let Ask {
+            title,
+            remember,
+            from,
+            ..
+        } = self.asks.pop_front()?;
         self.state_changed = true;
-        let verdict = if allow && permission.can_allow() {
-            "Allowed once"
-        } else {
-            "Denied"
+        let (verdict, command) = match from {
+            Asker::Goose(permission) => {
+                // There is no "always" for goose's tools.
+                let allow = verdict == Verdict::Once && permission.can_allow();
+                let verdict = if allow { Verdict::Once } else { Verdict::Deny };
+                (verdict, Command::Answer { permission, allow })
+            }
+            Asker::Browser(ticket) => (verdict, Command::Verdict { ticket, verdict }),
         };
-        self.note(format!("{verdict}: {}", permission.title));
-        Some(Command::Answer { permission, allow })
+        self.note(match (verdict, remember) {
+            (Verdict::Deny, _) => format!("Denied: {title}"),
+            (Verdict::Always, Some(what)) => {
+                format!("Allowed: {title}. For this conversation: {what}")
+            }
+            _ => format!("Allowed once: {title}"),
+        });
+        Some(command)
+    }
+
+    fn deny_all(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.settle(Verdict::Deny)).collect()
     }
 
     /// A new conversation. The caller drops its Link.
     pub fn clear(&mut self) {
         *self = Self {
             changed: Some(0),
-            permissions: self.permissions,
+            last_ask: self.last_ask,
+            round: self.round + 1,
             ..Self::new()
         };
     }
@@ -350,10 +498,10 @@ impl Chat {
     }
 
     fn update(&self, from: usize) -> Value {
-        let permission = self
-            .permission
-            .as_ref()
-            .map(|(id, p)| json!({"id": id, "title": p.title, "arguments": p.arguments}));
+        let permission = self.asks.front().map(|a| {
+            json!({"id": a.id, "title": a.title, "arguments": a.arguments,
+                   "browser": matches!(a.from, Asker::Browser(_)), "remember": a.remember})
+        });
         json!({
             "from": from,
             "entries": self.entries.get(from..).unwrap_or_default(),
@@ -418,12 +566,12 @@ mod tests {
     }
 
     fn ask(c: &mut Chat, question: &str, page: Option<&Page>) -> Option<Do> {
-        c.ask(question, page, &r(), None, false)
+        c.ask(question, page, &r(), None, false, None)
     }
 
     /// The prompt that goes out for a question in an open session.
     fn sent(c: &mut Chat, page: Option<&Page>) -> String {
-        let Some(Do::Send(Command::Prompt(p))) = ask(c, "q", page) else {
+        let Some(Do::Send(Command::Prompt { text: p, .. })) = ask(c, "q", page) else {
             panic!("not sent");
         };
         c.on_event(Event::Ended { stopped: false });
@@ -445,7 +593,7 @@ mod tests {
     }
 
     fn permission(title: &str) -> Event {
-        let (mut talk, _) = Talk::start();
+        let (mut talk, _) = Talk::start(None);
         talk.receive(&json!({"id": 1, "result": {}})).unwrap();
         talk.receive(&json!({"id": 2, "result": {"sessionId": "s"}}))
             .unwrap();
@@ -483,7 +631,9 @@ mod tests {
         assert!(c.sent(0).unwrap().contains("password=[REDACTED]"));
         assert!(!json_of(&c).contains("hunter2"));
         let send = c.on_event(Event::Open);
-        assert!(matches!(&send[..], [Command::Prompt(p)] if Some(p.as_str()) == c.sent(0)));
+        assert!(
+            matches!(&send[..], [Command::Prompt { text, .. }] if Some(text.as_str()) == c.sent(0))
+        );
         c.on_event(Event::Text("Be".into()));
         c.on_event(Event::Text("cause".into()));
         assert!(c.on_event(Event::Ended { stopped: false }).is_empty());
@@ -515,7 +665,7 @@ mod tests {
         let mut c = working();
         c.on_event(permission("t"));
         c.on_event(Event::Lost("gone".into()));
-        assert!(c.status == Status::Off && !c.busy() && c.permission.is_none());
+        assert!(c.status == Status::Off && !c.busy() && c.asks.is_empty());
         assert!(matches!(c.entries.last(), Some(Entry::Problem { text }) if text == "gone"));
         assert!(matches!(ask(&mut c, "again", None), Some(Do::Connect)));
         let n = c.entries.len();
@@ -538,42 +688,149 @@ mod tests {
         let mut c = working();
         assert!(c.on_event(permission("one\u{202e}")).is_empty());
         assert_eq!(c.full_update()["permission"]["title"], "one");
-        assert!(refused(&c.on_event(permission("two")), "one"));
+        assert!(c.full_update()["permission"]["remember"].is_null());
+        // The next one waits for its turn, and a second click on the first
+        // does not reach it.
+        assert!(c.on_event(permission("two")).is_empty());
+        assert_eq!(shown(&c), 1);
+        assert!(refused(
+            &[c.answer(1, Verdict::Deny).unwrap()],
+            "one\u{202e}"
+        ));
+        assert!(c.answer(1, Verdict::Once).is_none());
+        assert_eq!(c.full_update()["permission"]["title"], "two");
         assert!(matches!(
-            c.answer(shown(&c), true),
+            c.answer(shown(&c), Verdict::Once),
             Some(Command::Answer { allow: true, .. })
         ));
-        assert!(c.answer(2, true).is_none());
+        assert!(c.answer(2, Verdict::Once).is_none());
         assert!(json_of(&c).contains("Allowed once: two"));
+        // goose's tools are never allowed for longer.
+        c.on_event(permission("always"));
+        let send = c.answer(shown(&c), Verdict::Always).unwrap();
+        assert!(refused(&[send], "always"));
         c.on_event(permission("three"));
+        c.on_event(permission("four"));
         let send = c.stop();
-        assert!(refused(&send, "three") && matches!(send[1], Command::Cancel));
+        assert!(refused(&send, "three") && refused(&send[1..], "four"));
+        assert!(matches!(send[2], Command::Cancel));
         assert!(json_of(&c).contains("Denied: three"));
         assert!(refused(&c.on_event(permission("late")), "late"));
         c.on_event(Event::Ended { stopped: true });
         assert!(matches!(c.entries.last(), Some(Entry::Note { text }) if text == "Stopped"));
         assert!(refused(&c.on_event(permission("idle")), "idle"));
         assert!(c.full_update()["permission"].is_null());
-    }
-
-    #[test]
-    fn a_click_on_a_replaced_permission_does_nothing() {
-        let mut c = working();
-        c.on_event(permission("a"));
-        let a = shown(&c);
-        assert_eq!(a, 1);
-        c.on_event(permission("b"));
-        c.take_update();
-        assert!(c.answer(a, true).is_none());
-        assert!(c.take_update().is_none());
-        assert_eq!(c.full_update()["permission"]["title"], "b");
-        assert_eq!(shown(&c), 2);
         // Ids are not used again in a new conversation.
+        let last = c.last_ask;
         c.clear();
         ask(&mut c, "x", None);
         c.on_event(Event::Open);
         c.on_event(permission("c"));
-        assert_eq!(shown(&c), 3);
+        assert_eq!(shown(&c), last + 1);
+    }
+
+    fn control(c: &mut Chat, on: bool) -> String {
+        let browser = on.then(|| Browser {
+            url: "http://127.0.0.1:1/mcp".into(),
+            token: "t".into(),
+        });
+        let Some(Do::Send(Command::Prompt { text, browser: b })) =
+            c.ask("q", None, &r(), None, false, browser)
+        else {
+            panic!("not sent");
+        };
+        assert_eq!(b.is_some(), on);
+        text
+    }
+
+    #[test]
+    fn the_browser_asks_for_itself() {
+        let mut c = open();
+        // Without the browser such a title is somebody else's.
+        ask(&mut c, "q", None);
+        assert!(c.on_event(permission("ferrite: click")).is_empty());
+        assert!(!c.asks.is_empty());
+        c.on_event(Event::Ended { stopped: false });
+        assert!(!c.ask_browser(1, "Click", "", Some("clicks")));
+
+        assert!(control(&mut c, true).contains("lets you control the browser"));
+        for own in ["ferrite: click", "ferrite: open tab · https://a.example/"] {
+            let send = c.on_event(permission(own));
+            assert!(
+                matches!(&send[..], [Command::Answer { allow: true, .. }]),
+                "{own}"
+            );
+        }
+        for other in [
+            "actions: click",
+            "ferrite: reboot",
+            "ferrite x: click",
+            "changes: write · ferrite: click",
+        ] {
+            assert!(c.on_event(permission(other)).is_empty(), "{other}");
+            c.answer(shown(&c), Verdict::Deny);
+        }
+        assert!(c.ask_browser(
+            7,
+            "Click \u{201c}Buy\u{202e}\u{201d}",
+            "on a.example",
+            Some("clicks")
+        ));
+        assert_eq!(
+            c.full_update()["permission"]["title"],
+            "Click \u{201c}Buy\u{201d}"
+        );
+        assert_eq!(c.full_update()["permission"]["remember"], "clicks");
+        assert!(matches!(
+            c.answer(shown(&c), Verdict::Always),
+            Some(Command::Verdict {
+                ticket: 7,
+                verdict: Verdict::Always
+            })
+        ));
+        assert!(json_of(&c).contains("For this conversation: clicks"));
+        // The browser gives up waiting.
+        assert!(c.ask_browser(8, "Type", "", Some("x")));
+        c.withdraw(8);
+        assert!(c.asks.is_empty() && json_of(&c).contains("Not answered: Type"));
+        // Stop answers for the user.
+        assert!(c.ask_browser(9, "Type", "", Some("x")));
+        let (deny, round) = (Verdict::Deny, c.round());
+        assert!(
+            matches!(&c.stop()[..], [Command::Verdict { ticket: 9, verdict }, Command::Cancel]
+                if *verdict == deny)
+        );
+        assert_ne!(c.round(), round);
+        assert!(!c.at_work() && !c.ask_browser(10, "Type", "", Some("x")));
+        let send = c.on_event(permission("ferrite: click"));
+        assert!(refused(&send, "ferrite: click"));
+        c.on_event(Event::Ended { stopped: true });
+
+        // It is told when that changes, and only then.
+        assert!(!control(&mut c, true).contains("control the browser"));
+        c.on_event(Event::Ended { stopped: false });
+        assert!(control(&mut c, false).contains("You cannot click"));
+        // The tools are still there: the browser is the one that refuses.
+        assert_eq!(c.on_event(permission("ferrite: click")).len(), 1);
+        // A lost connection answers too.
+        assert!(c.ask_browser(11, "Type", "", Some("x")));
+        let send = c.on_event(Event::Lost("gone".into()));
+        assert!(matches!(&send[..], [Command::Verdict { ticket: 11, .. }]));
+    }
+
+    #[test]
+    fn what_was_never_sent_is_sent_with_the_next_question() {
+        for why in [None, Some("no".to_string())] {
+            let mut c = open();
+            ask(&mut c, "a", Some(&page("alpha")));
+            c.on_event(Event::Unsent(why));
+            assert_eq!(c.status, Status::Ready);
+            assert!(sent(&mut c, Some(&page("alpha"))).contains("alpha"));
+            // The browser's rules too.
+            control(&mut c, true);
+            c.on_event(Event::Unsent(None));
+            assert!(control(&mut c, true).contains("lets you control the browser"));
+        }
     }
 
     #[test]

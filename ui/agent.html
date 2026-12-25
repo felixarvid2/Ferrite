@@ -37,19 +37,27 @@
     <div id="perm-title"></div>
     <pre id="perm-args" tabindex="0" aria-label="Tool arguments"></pre>
     <p id="perm-warn">Only allow it if you asked for this. A web page can contain text that tries to trick the agent.</p>
+    <p id="perm-remember" hidden></p>
     <div class="perm-buttons">
       <button id="deny" class="btn primary">Deny</button>
       <button id="allow" class="btn">Allow once</button>
+      <button id="always" class="btn" aria-describedby="perm-remember" hidden>Allow for this conversation</button>
     </div>
   </section>
 
   <div id="error" role="alert" hidden></div>
 
   <div id="composer">
-    <button id="share" type="button" role="checkbox" aria-checked="false" disabled>
+    <button id="share" class="check" type="button" role="checkbox" aria-checked="false" disabled>
       <span class="box" aria-hidden="true"><svg class="ag-i" viewBox="0 0 16 16"><path d="m3.500 8.500 3 3 6-7"/></svg></span>
-      <span class="share-text"><span id="share-page"></span><span id="share-state"></span></span>
+      <span class="check-text"><span id="share-page"></span><span id="share-state"></span></span>
     </button>
+    <button id="control" class="check" type="button" role="checkbox" aria-checked="false" disabled>
+      <span class="box" aria-hidden="true"><svg class="ag-i" viewBox="0 0 16 16"><path d="m3.500 8.500 3 3 6-7"/></svg></span>
+      <span class="check-text"><span>Let the agent control the browser</span><span id="control-state"></span></span>
+    </button>
+    <div id="allowed" class="under" hidden><span id="allowed-text"></span><button id="ask-again" class="btn" type="button">Ask again</button></div>
+    <div id="hand" class="under" hidden><span id="hand-text"></span><button id="hand-over" class="btn" type="button"></button></div>
     <div class="ask">
       <textarea id="input" rows="1" placeholder="Ask the agent" aria-label="Message to the agent"></textarea>
       <button id="send" class="btn primary">Send</button>

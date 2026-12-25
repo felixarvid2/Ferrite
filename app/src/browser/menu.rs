@@ -68,7 +68,7 @@ pub fn show(s: &super::State, win: WinId, x: i32, y: i32) {
     for (id, label, _) in ITEMS {
         if *id == 0 {
             model.add_separator();
-        } else if *id != AGENT_ITEM || super::agent::offered(w.private, w.ai) {
+        } else if *id != AGENT_ITEM || super::agent::offered(w.private, w.ai.is_some()) {
             model.add_item(*id, Some(&cef_str(label)));
         }
     }
@@ -152,7 +152,18 @@ pub fn show_tab_menu(
     model.set_enabled(107, (!w.closed_tabs.is_empty()) as i32);
     // "Let AI control this tab" only while AI control is on and the tab can
     // be handed over; a controlled tab offers to take it back.
-    if let Some(controlled) = super::mcp::menu_state(s, tab) {
+    // The agent of the panel has an item of its own.
+    let agent = agent_of(s, win, tab);
+    if let Some(controlled) = super::mcp::menu_state(s, agent, tab) {
+        model.add_separator();
+        let label = if controlled {
+            "Take back control from the agent"
+        } else {
+            "Let the agent control this tab"
+        };
+        model.add_item(109, Some(&cef_str(label)));
+    }
+    if let Some(controlled) = super::mcp::menu_state(s, super::mcp::Who::Client, tab) {
         model.add_separator();
         let label = if controlled {
             "Take back control from AI"
@@ -199,7 +210,12 @@ fn tab_menu_command(s: &mut super::State, win: WinId, tab: super::TabId, id: i32
             }
         }
         107 => tabs::reopen_closed(s, win),
-        108 => super::mcp::toggle(s, tab),
+        108 => super::mcp::toggle(s, super::mcp::Who::Client, tab),
+        109 => {
+            if let Some(win) = s.tabs.get(&tab).map(|t| t.win) {
+                super::mcp::toggle(s, agent_of(s, win, tab), tab);
+            }
+        }
         _ => {}
     }
 }
@@ -286,5 +302,19 @@ wrap_menu_model_delegate! {
             let _ = self.win;
             later(move |s| toggle_site_blocking(s, tab, &site));
         }
+    }
+}
+
+/// The agent that a tab's menu is about: the one that has it (which may be that
+/// of another window), or else that of the window's own panel.
+fn agent_of(s: &super::State, win: WinId, tab: super::TabId) -> super::mcp::Who {
+    match s.tabs.get(&tab) {
+        Some(t)
+            if t.ai != ferrite_mcp::policy::Control::None
+                && matches!(t.ai_who, super::mcp::Who::Agent(_)) =>
+        {
+            t.ai_who
+        }
+        _ => super::mcp::Who::Agent(win),
     }
 }

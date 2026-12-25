@@ -17,7 +17,7 @@ pub struct NewTab {
     pub title: String,
     pub opener: Option<TabId>,
     /// Created by the AI (MCP `open_tab`, or a popup/link of an AI tab).
-    pub ai: bool,
+    pub ai: Option<super::mcp::Who>,
 }
 
 impl NewTab {
@@ -59,12 +59,14 @@ fn empty_tab(id: TabId, win: WinId, url: &str, opts: &NewTab) -> Tab {
         last_active: ferrite_core::now_ms(),
         discarding: false,
         secure: None,
-        ai: if opts.ai {
+        ai: if opts.ai.is_some() {
             ferrite_mcp::policy::Control::Own
         } else {
             ferrite_mcp::policy::Control::None
         },
+        ai_who: opts.ai.unwrap_or_default(),
         ai_taken_back: false,
+        from_ai: false,
         load_seq: 0,
     }
 }
@@ -129,7 +131,7 @@ pub fn create_view(s: &mut State, tab: TabId) {
     }
     let (win, url) = (t.win, t.url.clone());
     let private = s.is_private(win);
-    let ai_win = s.windows.get(&win).is_some_and(|w| w.ai);
+    let ai_win = s.windows.get(&win).and_then(|w| w.ai);
     let mut ctx = s.context_for_kind(private, ai_win);
     let settings = window::browser_settings(s);
     let mut client = s.content_client.clone();
@@ -199,7 +201,7 @@ fn adopt_popup_window(
         .tabs
         .get(&opener)
         .and_then(|t| s.windows.get(&t.win))
-        .is_some_and(|w| w.ai);
+        .and_then(|w| w.ai);
     let mut init = window::WindowInit {
         private,
         ai,
@@ -233,7 +235,7 @@ fn adopt_into(
     let opts = NewTab {
         background,
         opener: Some(opener),
-        ai: s.ai_control(opener) == ferrite_mcp::policy::Control::Own,
+        ai: s.ai_owner(opener),
         ..Default::default()
     };
     s.tabs
@@ -242,6 +244,7 @@ fn adopt_into(
     if let Some(w) = s.windows.get_mut(&win) {
         w.tabs.insert(index, popup_tab);
     }
+    super::mcp::opened_from(s, opener, popup_tab);
     attach_view(s, popup_tab, view);
     if !background {
         activate(s, win, popup_tab);
@@ -487,10 +490,20 @@ pub fn navigate(s: &mut State, tab: TabId, input: &str) {
     if url.is_empty() {
         return;
     }
+    super::mcp::user_navigates(s, tab);
     load_url(s, tab, &url);
 }
 
 pub fn load_url(s: &mut State, tab: TabId, url: &str) {
+    load_quietly(s, tab, url);
+    let Some(t) = s.tabs.get(&tab) else { return };
+    if let (Some(view), true) = (&t.view, s.active_tab(t.win) == Some(tab)) {
+        view.request_focus();
+    }
+}
+
+/// [`load_url`] without moving the focus.
+pub fn load_quietly(s: &mut State, tab: TabId, url: &str) {
     let Some(t) = s.tabs.get_mut(&tab) else {
         return;
     };
@@ -501,11 +514,6 @@ pub fn load_url(s: &mut State, tab: TabId, url: &str) {
     match t.main_frame() {
         Some(frame) => frame.load_url(Some(&cef_str(url))),
         None => create_view(s, tab),
-    }
-    if let Some(view) = s.tabs.get(&tab).and_then(|t| t.view.clone()) {
-        if s.active_tab(win) == Some(tab) {
-            view.request_focus();
-        }
     }
     s.mark_dirty(win);
 }

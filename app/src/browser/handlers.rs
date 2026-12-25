@@ -575,11 +575,16 @@ wrap_request_handler! {
                 let browser_id = id_of(&browser);
                 later(move |s| {
                     let private = s.win_of_browser(browser_id).is_some_and(|w| s.is_private(w));
-                    let owned = s.tab_of_browser(browser_id).is_some_and(|t| s.ai_control(t) == ferrite_mcp::policy::Control::Own);
-                    let ai = owned && s.win_of_browser(browser_id).is_some_and(|w| s.windows.get(&w).is_some_and(|w| w.ai));
+                    let ai = s.tab_of_browser(browser_id).and_then(|t| s.ai_owner(t));
+                    let opener = s.tab_of_browser(browser_id);
                     let win = window::open_window(s, window::WindowInit { private, ai, ..window::WindowInit::normal(vec![url]) });
-                    if let (true, Some(win)) = (ai, win) {
-                        super::mcp::own_all_tabs(s, win);
+                    if let (Some(who), Some(win)) = (ai, win) {
+                        super::mcp::own_all_tabs(s, who, win);
+                    }
+                    if let (Some(opener), Some(win)) = (opener, win) {
+                        for tab in s.windows.get(&win).map(|w| w.tabs.clone()).unwrap_or_default() {
+                            super::mcp::opened_from(s, opener, tab);
+                        }
                     }
                 });
                 return 1;
@@ -588,8 +593,11 @@ wrap_request_handler! {
             };
             with_tab(id_of(&browser), move |s, opener| {
                 let Some(win) = s.tabs.get(&opener).map(|t| t.win) else { return };
-                let ai = s.ai_control(opener) == ferrite_mcp::policy::Control::Own;
-                tabs::new_tab(s, win, &url, tabs::NewTab { background, opener: Some(opener), ai, ..Default::default() });
+                let ai = s.ai_owner(opener);
+                let tab = tabs::new_tab(s, win, &url, tabs::NewTab { background, opener: Some(opener), ai, ..Default::default() });
+                if let Some(tab) = tab {
+                    super::mcp::opened_from(s, opener, tab);
+                }
             });
             1
         }

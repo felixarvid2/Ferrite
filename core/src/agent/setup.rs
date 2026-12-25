@@ -82,6 +82,11 @@ impl Setup {
         })
     }
 
+    /// Is the agent on this computer?
+    pub fn is_local(&self) -> bool {
+        is_loopback(host_port(&self.url))
+    }
+
     /// An error means that nothing may be sent.
     pub fn redactor(&self) -> Result<Redactor, String> {
         Redactor::new(&self.redact_keys, &self.redact_patterns)

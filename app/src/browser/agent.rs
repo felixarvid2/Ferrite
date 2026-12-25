@@ -2,18 +2,21 @@
 //! (https://github.com/felixarvid2/LFS), as its terminal and file manager have
 //! one. Only there when `/etc/ai/agent.toml` exists.
 //!
-//! The agent cannot reach the browser. It gets the question and, unless the
+//! By itself the agent cannot reach the browser (the user can let it, see
+//! `drive.rs`). It gets the question and, unless the
 //! user says otherwise, the text of the page in the active tab, read at the
 //! moment of asking. Secrets are taken out first (`ferrite_core::agent`).
 //!
 //! Each window has its own conversation, over its own connection. Private and
 //! AI windows have none: goose keeps its conversations on disk.
 
+use super::drive::{self, Drive};
+use super::mcp::{self, Who};
 use super::{cdp, context_menu, later, tabs, window, with_state, State, Tab, TabId, WinId};
 use crate::engine::{self, cef_str};
 use anyhow::{anyhow, bail, Result};
 use cef::*;
-use ferrite_core::agent::acp::{Command, Event};
+use ferrite_core::agent::acp::{Command, Event, Verdict};
 use ferrite_core::agent::chat::{Chat, Do, Status};
 use ferrite_core::agent::link::Link;
 use ferrite_core::agent::question::Page;
@@ -44,6 +47,8 @@ pub struct Side {
     focus_when_ready: bool,
     chat: Chat,
     link: Option<Link>,
+    /// Set once the agent has been allowed to control the browser.
+    pub drive: Option<Drive>,
     /// Which connection; events from older ones are late.
     turn: u64,
     /// The question whose page is being read.
@@ -70,7 +75,7 @@ pub fn offered(private: bool, ai: bool) -> bool {
 pub fn offered_to(s: &State, browser_id: i32) -> bool {
     s.win_of_browser(browser_id)
         .and_then(|w| s.windows.get(&w))
-        .is_some_and(|w| offered(w.private, w.ai))
+        .is_some_and(|w| offered(w.private, w.ai.is_some()))
 }
 
 pub fn toggle(s: &mut State, win: WinId) {
@@ -85,7 +90,7 @@ pub fn open(s: &mut State, win: WinId) {
     let Some(w) = s.windows.get_mut(&win) else {
         return;
     };
-    if !offered(w.private, w.ai) {
+    if !offered(w.private, w.ai.is_some()) {
         return;
     }
     if !w.agent.open {
@@ -159,15 +164,49 @@ pub fn handle(s: &mut State, win: WinId, command: &str, args: &Value) -> Result<
             side.reading = None;
             side.hang_up();
             side.chat.clear();
+            // The next one starts without control of the browser.
+            drive::end(s, win);
+            push_context(s, win);
             push(s, win);
         }
         "answer" => {
             // Only the question that was on the screen is answered.
             let id = args.get("id").and_then(Value::as_u64).unwrap_or(0);
-            if let Some(c) = side.chat.answer(id, flag("allow")) {
+            let verdict = match (flag("allow"), flag("remember")) {
+                (false, _) => Verdict::Deny,
+                (true, false) => Verdict::Once,
+                (true, true) => Verdict::Always,
+            };
+            if let Some(c) = side.chat.answer(id, verdict) {
                 side.send(c);
             }
             push(s, win);
+            push_context(s, win);
+        }
+        "ask_again" => {
+            drive::forget_all(s, win);
+            push_context(s, win);
+        }
+        "control" => {
+            if flag("on") {
+                drive::turn_on(s, win).map_err(|e| anyhow!(e))?;
+            } else {
+                drive::turn_off(s, win);
+                push(s, win);
+            }
+            push_context(s, win);
+        }
+        "hand_over" => {
+            // There or back, and only the tab that the panel showed.
+            let tab = args.get("tab").and_then(Value::as_u64);
+            let tab = s.active_tab(win).filter(|t| Some(u64::from(*t)) == tab);
+            if let Some(tab) = tab {
+                let handed = mcp::menu_state(s, Who::Agent(win), tab);
+                if handed == Some(!flag("on")) {
+                    mcp::toggle(s, Who::Agent(win), tab);
+                }
+            }
+            push_context(s, win);
         }
         "sent" => {
             let entry = args.get("entry").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -189,10 +228,35 @@ pub fn handle(s: &mut State, win: WinId, command: &str, args: &Value) -> Result<
 }
 
 impl Side {
-    fn send(&self, c: Command) {
-        if let Some(link) = &self.link {
-            link.send(c);
+    fn send(&mut self, c: Command) {
+        match (c, &mut self.drive, &self.link) {
+            (Command::Verdict { ticket, verdict }, Some(drive), _) => {
+                drive.answered(ticket, verdict);
+            }
+            (c, _, Some(link)) => link.send(c),
+            _ => {}
         }
+    }
+
+    pub fn setup(&self) -> Option<&Setup> {
+        self.setup.as_ref()
+    }
+
+    pub fn at_work(&self) -> bool {
+        self.chat.at_work()
+    }
+
+    pub fn round(&self) -> u64 {
+        self.chat.round()
+    }
+
+    /// Ask the user on behalf of the browser (`drive.rs`).
+    pub fn ask_user(&mut self, ticket: u64, title: &str, details: &str, remember: Option<&str>) {
+        self.chat.ask_browser(ticket, title, details, remember);
+    }
+
+    pub fn withdraw(&mut self, ticket: u64) {
+        self.chat.withdraw(ticket);
     }
 
     fn hang_up(&mut self) {
@@ -276,6 +340,7 @@ fn asked(
             &redactor,
             setup::locale().as_deref(),
             ready_made,
+            side.drive.as_ref().and_then(Drive::browser),
         ),
         (Err(why), _) | (_, Err(why)) => {
             side.chat
@@ -294,10 +359,11 @@ fn asked(
 fn connect(side: &mut Side, win: WinId) {
     side.hang_up();
     let turn = side.turn;
+    let browser = side.drive.as_ref().and_then(Drive::browser);
     let url = side.setup.as_ref().map(|s| s.url.clone());
     match (url, setup::secret()) {
         (Some(url), Ok(secret)) => {
-            side.link = Some(Link::connect(url, secret, move |event| {
+            side.link = Some(Link::connect(url, secret, browser, move |event| {
                 // On the connection's thread.
                 engine::post_ui(move || {
                     with_state(|s| heard(s, win, turn, event));
@@ -317,11 +383,22 @@ fn heard(s: &mut State, win: WinId, turn: u64, event: Event) {
         return;
     }
     let lost = matches!(event, Event::Lost(_));
+    let was_open = side.chat.is_open();
     for c in side.chat.on_event(event) {
         side.send(c);
     }
     if lost {
         side.hang_up();
+        // The conversation is over for goose, and so is what was allowed in
+        // it. The user turns the switch on again if it is still wanted.
+        if was_open {
+            let was_on = side.drive.as_ref().is_some_and(|d| d.browser().is_some());
+            if was_on {
+                side.chat.control_ended();
+            }
+            drive::end(s, win);
+            push_context(s, win);
+        }
     }
     push(s, win);
 }
@@ -487,7 +564,7 @@ fn merge(into: &mut Value, from: Value) {
 }
 
 /// Tell the panel what is new in the conversation, soon.
-fn push(s: &mut State, win: WinId) {
+pub fn push(s: &mut State, win: WinId) {
     let Some(side) = side_of(s, win) else { return };
     if std::mem::replace(&mut side.push_scheduled, true) {
         return;
@@ -530,7 +607,13 @@ fn context(s: &State, win: WinId) -> Value {
             "why": share.err(),
         }))
     });
+    // Whether the tab in front can be handed over (false) or has been (true).
+    let handed = w
+        .active
+        .and_then(|t| mcp::menu_state(s, Who::Agent(win), t));
     json!({
+        "control": { "on": drive::is_on(s, win), "why": drive::obstacle(s, win),
+                     "handed": handed, "tab": w.active, "allowed": drive::allowed(s, win) },
         "page": page,
         "provider": setup.map_or(Some("the agent"), |s| s.provider.as_deref()),
         "theme": s.settings.theme,

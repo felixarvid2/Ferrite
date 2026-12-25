@@ -13,6 +13,7 @@ pub mod cdp;
 pub mod commands;
 pub mod context_menu;
 pub mod downloads;
+pub mod drive;
 pub mod handlers;
 pub mod import;
 pub mod inject;
@@ -86,8 +87,13 @@ pub struct Tab {
     pub secure: Option<bool>,
     /// Under AI control (MCP)? See `mcp.rs`.
     pub ai: ferrite_mcp::policy::Control,
+    /// Whose AI, while `ai` is not `None`.
+    pub ai_who: mcp::Who,
     /// The user took control back (MCP edition: no automatic re-grant).
     pub ai_taken_back: bool,
+    /// A page the AI controlled opened it: no downloads, until the user takes
+    /// it somewhere else.
+    pub from_ai: bool,
     /// Counts loads started in this tab (the MCP tools wait on it).
     pub load_seq: u64,
 }
@@ -128,8 +134,8 @@ pub struct Win {
     pub tabs: Vec<TabId>,
     pub active: Option<TabId>,
     pub private: bool,
-    /// The AI window: isolated in-memory context, leaves no traces.
-    pub ai: bool,
+    /// An AI window, and whose: isolated in-memory context, leaves no traces.
+    pub ai: Option<mcp::Who>,
     pub closing: bool,
     pub closed_tabs: ClosedTabs,
     pub html_fullscreen: bool,
@@ -166,8 +172,9 @@ pub struct State {
     pub content_client: Client,
     pub ui_client: Client,
     pub private_context: Option<RequestContext>,
-    /// In-memory context shared by the AI windows (not the user's profile).
-    pub ai_context: Option<RequestContext>,
+    /// In-memory contexts of the AI windows, one for each AI (not the user's
+    /// profile).
+    pub ai_contexts: HashMap<mcp::Who, RequestContext>,
     pub downloads: downloads::Downloads,
     /// Windows whose UI needs a state push.
     pub dirty: HashSet<WinId>,
@@ -268,7 +275,7 @@ pub fn start() {
         content_client: handlers::make_client(handlers::ClientKind::Content),
         ui_client: handlers::make_client(handlers::ClientKind::Ui),
         private_context: None,
-        ai_context: None,
+        ai_contexts: HashMap::new(),
         downloads: downloads::Downloads::default(),
         dirty: HashSet::new(),
         flush_scheduled: false,
@@ -330,12 +337,12 @@ pub fn relaunch(urls: Vec<String>, private: bool) {
             .filter(|w| {
                 s.windows
                     .get(w)
-                    .is_some_and(|w| !w.private && !w.ai && !w.closing)
+                    .is_some_and(|w| !w.private && w.ai.is_none() && !w.closing)
             })
             .or_else(|| {
                 s.windows
                     .values()
-                    .find(|w| !w.private && !w.ai && !w.closing)
+                    .find(|w| !w.private && w.ai.is_none() && !w.closing)
                     .map(|w| w.id)
             });
         match (target, urls.is_empty()) {
@@ -386,10 +393,20 @@ impl State {
 
     /// Private or AI window: nothing about it is written to the profile.
     pub fn is_ephemeral(&self, win: WinId) -> bool {
-        self.windows.get(&win).is_some_and(|w| w.private || w.ai)
+        self.windows
+            .get(&win)
+            .is_some_and(|w| w.private || w.ai.is_some())
     }
 
     /// The AI control state of a tab (None for unknown tabs).
+    /// Whose own tab this is, if it is one an AI opened.
+    pub fn ai_owner(&self, tab: TabId) -> Option<mcp::Who> {
+        self.tabs
+            .get(&tab)
+            .filter(|t| t.ai == ferrite_mcp::policy::Control::Own)
+            .map(|t| t.ai_who)
+    }
+
     pub fn ai_control(&self, tab: TabId) -> ferrite_mcp::policy::Control {
         self.tabs.get(&tab).map(|t| t.ai).unwrap_or_default()
     }
@@ -494,9 +511,13 @@ impl State {
     /// Request context for new browsers (None = global/profile).
     /// With the AI window's own in-memory context when `ai` (never shared
     /// with private windows).
-    pub fn context_for_kind(&mut self, private: bool, ai: bool) -> Option<RequestContext> {
-        if ai && !private {
-            if self.ai_context.is_none() {
+    pub fn context_for_kind(
+        &mut self,
+        private: bool,
+        ai: Option<mcp::Who>,
+    ) -> Option<RequestContext> {
+        if let (Some(who), false) = (ai, private) {
+            if !self.ai_contexts.contains_key(&who) {
                 let settings = RequestContextSettings {
                     persist_session_cookies: 0,
                     ..Default::default()
@@ -506,9 +527,9 @@ impl State {
                     scheme::register(Some(ctx));
                     theme::apply_to_context(self, Some(ctx));
                 }
-                self.ai_context = ctx;
+                self.ai_contexts.extend(ctx.map(|ctx| (who, ctx)));
             }
-            return self.ai_context.clone();
+            return self.ai_contexts.get(&who).cloned();
         }
         if !private {
             return None;

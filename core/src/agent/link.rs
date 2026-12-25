@@ -16,7 +16,7 @@ use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, HandshakeError, Message, WebSocket};
 
-use super::acp::{Command, Event, Step, Talk};
+use super::acp::{Browser, Command, Event, Step, Talk};
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// How long a read waits for the rest of a frame before poll takes over.
@@ -36,7 +36,12 @@ type Out = Arc<dyn Fn(Event) + Send + Sync>;
 impl Link {
     /// Returns at once. `on_event` runs on the connection's thread (or right
     /// here if no thread can be started); Event::Lost is its last call.
-    pub fn connect(url: String, secret: String, on_event: impl Fn(Event) + Send + 'static) -> Link {
+    pub fn connect(
+        url: String,
+        secret: String,
+        browser: Option<Browser>,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> Link {
         let on_event = Mutex::new(on_event);
         let out: Out = Arc::new(move |e| {
             (on_event.lock().unwrap_or_else(PoisonError::into_inner))(e);
@@ -55,7 +60,7 @@ impl Link {
                             out(e);
                         }
                     };
-                    if let Err(reason) = run(&url, &secret, &received, woken, &emit) {
+                    if let Err(reason) = run(&url, &secret, browser, &received, woken, &emit) {
                         emit(Event::Lost(reason));
                     }
                 })?;
@@ -105,13 +110,14 @@ impl Drop for Link {
 fn run(
     url: &str,
     secret: &str,
+    browser: Option<Browser>,
     commands: &Receiver<Command>,
     mut woken: UnixStream,
     emit: &dyn Fn(Event),
 ) -> Result<(), String> {
     let mut socket = open(url, secret)?;
     let fds = [socket.get_ref().as_raw_fd(), woken.as_raw_fd()];
-    let (mut talk, init) = Talk::start();
+    let (mut talk, init) = Talk::start(browser);
     send(&mut socket, &init)?;
     loop {
         // Read all there is: tungstenite may hold several frames.
@@ -299,7 +305,7 @@ mod tests {
 
     fn link(url: String, secret: &str) -> (Link, Receiver<Event>) {
         let (tx, rx) = mpsc::channel();
-        let link = Link::connect(url, secret.into(), move |e| {
+        let link = Link::connect(url, secret.into(), None, move |e| {
             let _ = tx.send(e);
         });
         (link, rx)
@@ -342,7 +348,10 @@ mod tests {
         });
         let (link, events) = link(url, SECRET);
         assert!(matches!(next(&events), Event::Open));
-        link.send(Command::Prompt("hi".into()));
+        link.send(Command::Prompt {
+            text: "hi".into(),
+            browser: None,
+        });
         for i in 0..50 {
             assert!(matches!(next(&events), Event::Text(t) if t == format!("{i} ")));
         }

@@ -1,8 +1,8 @@
 //! ACP (Agent Client Protocol) as spoken with `goose serve`: JSON-RPC 2.0.
 //! The protocol only, no IO; ported from felixarvid2/terminal.
 //!
-//!   ferrite -> goose  initialize, session/new, session/prompt (requests),
-//!                     session/cancel (notification)
+//!   ferrite -> goose  initialize, session/new, session/load, session/prompt
+//!                     (requests), session/cancel (notification)
 //!   goose -> ferrite  session/update (notification),
 //!                     session/request_permission (request)
 
@@ -14,6 +14,8 @@ const PROTOCOL_VERSION: u64 = 1;
 /// goose's working directory for sessions: the agent's own home.
 const AGENT_CWD: &str = "/var/lib/ai";
 const MAX_ARGS_SHOWN: usize = 600;
+const NO_BROWSER: &str = "this version of goose cannot be given the browser. Turn off \
+     \u{201c}Let the agent control the browser\u{201d} and ask again";
 
 /// From the connection to the browser.
 #[derive(Debug, Clone)]
@@ -35,6 +37,8 @@ pub enum Event {
     },
     /// The prompt was not answered.
     Failed(String),
+    /// The question never reached the agent: it failed, or was stopped (None).
+    Unsent(Option<String>),
 }
 
 /// goose asks before using a tool. There is deliberately no "always allow":
@@ -56,12 +60,52 @@ impl Permission {
     }
 }
 
+/// The browser as an MCP server for the agent (streamable HTTP on this
+/// computer).
+#[derive(Clone, PartialEq)]
+pub struct Browser {
+    pub url: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for Browser {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Browser({})", self.url)
+    }
+}
+
+/// Name of that server in goose, and so of the browser's tools.
+pub const BROWSER: &str = "ferrite";
+
+/// The user's answer to a permission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Deny,
+    Once,
+    /// For the rest of the conversation: only for what the browser itself
+    /// asks, never for goose's own tools.
+    Always,
+}
+
 /// From the browser to the connection.
 #[derive(Debug, Clone)]
 pub enum Command {
-    Prompt(String),
+    /// With the browser as a server, the session gets it first if it does
+    /// not have it yet.
+    Prompt {
+        text: String,
+        browser: Option<Browser>,
+    },
     Cancel,
-    Answer { permission: Permission, allow: bool },
+    Answer {
+        permission: Permission,
+        allow: bool,
+    },
+    /// The answer to what the browser asked: for the caller, not for goose.
+    Verdict {
+        ticket: u64,
+        verdict: Verdict,
+    },
 }
 
 /// What one step leads to.
@@ -75,7 +119,22 @@ pub struct Step {
 enum Pending {
     Initialize,
     NewSession,
+    LoadSession,
     Prompt,
+}
+
+#[derive(Debug)]
+struct Loading {
+    /// None: cancelled meanwhile.
+    prompt: Option<String>,
+    browser: Browser,
+}
+
+fn servers(browser: Option<&Browser>) -> Value {
+    browser.map_or(json!([]), |b| {
+        json!([{"type": "http", "name": BROWSER, "url": b.url, "headers": [
+            {"name": "Authorization", "value": format!("Bearer {}", b.token)}]}])
+    })
 }
 
 /// The state of one connection, which has one session.
@@ -85,14 +144,26 @@ pub struct Talk {
     pending: HashMap<u64, Pending>,
     session: Option<String>,
     prompting: bool,
+    /// goose can take the browser as a server, and give it to a session that
+    /// exists already.
+    takes_servers: bool,
+    can_load: bool,
+    /// The one the session has.
+    browser: Option<Browser>,
+    /// The prompt that waits while the session is loaded again with the
+    /// browser added. What goose replays meanwhile is old news.
+    loading: Option<Loading>,
     /// toolCallId -> title.
     tools: HashMap<String, String>,
 }
 
 impl Talk {
     /// The state, and the first message to send.
-    pub fn start() -> (Self, Value) {
-        let mut talk = Self::default();
+    pub fn start(browser: Option<Browser>) -> (Self, Value) {
+        let mut talk = Self {
+            browser,
+            ..Self::default()
+        };
         let init = talk.request(
             Pending::Initialize,
             "initialize",
@@ -116,23 +187,38 @@ impl Talk {
     pub fn command(&mut self, command: Command) -> Step {
         let mut step = Step::default();
         match command {
-            Command::Prompt(prompt) => match (self.session.clone(), self.prompting) {
+            Command::Prompt { text, browser } => match (self.session.clone(), self.prompting) {
                 (None, _) => step
                     .events
-                    .push(Event::Failed("the session is not open yet".into())),
+                    .push(Event::Unsent(Some("the session is not open yet".into()))),
                 (Some(_), true) => step
                     .events
                     .push(Event::Failed("the agent is still answering".into())),
-                (Some(sid), false) => {
-                    let params =
-                        json!({"sessionId": sid, "prompt": [{"type": "text", "text": prompt}]});
-                    step.send
-                        .push(self.request(Pending::Prompt, "session/prompt", params));
-                    self.prompting = true;
-                }
+                (Some(sid), false) => match browser {
+                    Some(b) if self.browser.as_ref() != Some(&b) => {
+                        if !(self.takes_servers && self.can_load) {
+                            step.events.push(Event::Unsent(Some(NO_BROWSER.into())));
+                            return step;
+                        }
+                        let params = json!({"sessionId": sid, "cwd": AGENT_CWD,
+                                            "mcpServers": servers(Some(&b))});
+                        step.send
+                            .push(self.request(Pending::LoadSession, "session/load", params));
+                        self.loading = Some(Loading {
+                            prompt: Some(text),
+                            browser: b,
+                        });
+                        self.prompting = true;
+                    }
+                    _ => step.send.push(self.prompt(&sid, &text)),
+                },
             },
+            Command::Verdict { .. } => {}
             Command::Cancel => {
-                if let Some(sid) = self.session.as_ref().filter(|_| self.prompting) {
+                if let Some(loading) = &mut self.loading {
+                    // The prompt was not sent. It ends when the session is loaded.
+                    loading.prompt = None;
+                } else if let Some(sid) = self.session.as_ref().filter(|_| self.prompting) {
                     step.send
                         .push(json!({"jsonrpc": "2.0", "method": "session/cancel",
                                           "params": {"sessionId": sid}}));
@@ -150,14 +236,32 @@ impl Talk {
         step
     }
 
+    fn prompt(&mut self, session: &str, text: &str) -> Value {
+        self.prompting = true;
+        let params = json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]});
+        self.request(Pending::Prompt, "session/prompt", params)
+    }
+
     /// A message from goose. Err: the connection is of no use.
     pub fn receive(&mut self, message: &Value) -> Result<Step, String> {
         let mut step = Step::default();
         match classify(message) {
             Incoming::Response { id, result } => match (self.pending.remove(&id), result) {
-                (Some(Pending::Initialize), Ok(_)) => {
-                    // An empty mcpServers list keeps the extensions of goose's config.yaml.
-                    let params = json!({"cwd": AGENT_CWD, "mcpServers": []});
+                (Some(Pending::Initialize), Ok(result)) => {
+                    let can = |path: &str| {
+                        result
+                            .pointer(&format!("/agentCapabilities/{path}"))
+                            .and_then(Value::as_bool)
+                            == Some(true)
+                    };
+                    self.takes_servers = can("mcpCapabilities/http");
+                    self.can_load = can("loadSession");
+                    if self.browser.is_some() && !self.takes_servers {
+                        return Err(NO_BROWSER.into());
+                    }
+                    // These come on top of the extensions of goose's config.yaml.
+                    let params =
+                        json!({"cwd": AGENT_CWD, "mcpServers": servers(self.browser.as_ref())});
                     step.send
                         .push(self.request(Pending::NewSession, "session/new", params));
                 }
@@ -168,6 +272,23 @@ impl Talk {
                         .ok_or("goose sent no session id")?;
                     self.session = Some(sid.to_string());
                     step.events.push(Event::Open);
+                }
+                (Some(Pending::LoadSession), result) => {
+                    self.prompting = false;
+                    let Some(loading) = self.loading.take() else {
+                        return Ok(step);
+                    };
+                    match (result, loading.prompt, self.session.clone()) {
+                        (Err(e), _, _) => step.events.push(Event::Unsent(Some(e))),
+                        (Ok(_), Some(text), Some(sid)) => {
+                            self.browser = Some(loading.browser);
+                            step.send.push(self.prompt(&sid, &text));
+                        }
+                        (Ok(_), _, _) => {
+                            self.browser = Some(loading.browser);
+                            step.events.push(Event::Unsent(None));
+                        }
+                    }
                 }
                 (Some(Pending::Prompt), result) => {
                     self.prompting = false;
@@ -189,7 +310,8 @@ impl Talk {
                     // fs/*, terminal/*: we announce no such capabilities.
                     step.send.push(json!({"jsonrpc": "2.0", "id": id, "error": {
                         "code": -32601, "message": format!("method not supported: {method}")}}));
-                } else if self.session.is_some()
+                } else if self.loading.is_none()
+                    && self.session.is_some()
                     && params.get("sessionId").and_then(Value::as_str) == self.session.as_deref()
                 {
                     step.events
@@ -199,7 +321,7 @@ impl Talk {
                 }
             }
             Incoming::Update { session, update } => {
-                if session.is_none() || session == self.session {
+                if self.loading.is_none() && (session.is_none() || session == self.session) {
                     step.events.extend(update_event(&update, &mut self.tools));
                 }
             }
@@ -341,7 +463,7 @@ mod tests {
     use super::*;
 
     fn open() -> Talk {
-        let (mut talk, init) = Talk::start();
+        let (mut talk, init) = Talk::start(None);
         assert_eq!(init["method"], "initialize");
         assert_eq!(init["params"]["clientInfo"]["name"], "ferrite");
         assert_eq!(init["params"]["clientCapabilities"]["terminal"], false);
@@ -356,6 +478,110 @@ mod tests {
             .unwrap();
         assert!(matches!(step.events[..], [Event::Open]));
         talk
+    }
+
+    fn prompt(text: &str) -> Command {
+        Command::Prompt {
+            text: text.into(),
+            browser: None,
+        }
+    }
+
+    fn browser() -> Browser {
+        Browser {
+            url: "http://127.0.0.1:4000/mcp".into(),
+            token: "t0ken".into(),
+        }
+    }
+
+    fn with_browser(text: &str) -> Command {
+        Command::Prompt {
+            text: text.into(),
+            browser: Some(browser()),
+        }
+    }
+
+    fn capable() -> Value {
+        json!({"id": 1, "result": {"agentCapabilities":
+            {"loadSession": true, "mcpCapabilities": {"http": true}}}})
+    }
+
+    /// An open session of a goose that can take the browser.
+    fn open_capable(b: Option<Browser>) -> Talk {
+        let (mut talk, _) = Talk::start(b);
+        talk.receive(&capable()).unwrap();
+        talk.receive(&json!({"id": 2, "result": {"sessionId": "s"}}))
+            .unwrap();
+        talk
+    }
+
+    #[test]
+    fn a_new_session_with_the_browser() {
+        assert!(!format!("{:?}", browser()).contains("t0ken"));
+        let (mut talk, _) = Talk::start(Some(browser()));
+        let step = talk.receive(&capable()).unwrap();
+        assert_eq!(
+            step.send[0]["params"]["mcpServers"],
+            json!([{"type": "http", "name": "ferrite", "url": "http://127.0.0.1:4000/mcp",
+                    "headers": [{"name": "Authorization", "value": "Bearer t0ken"}]}])
+        );
+        let mut talk = open_capable(Some(browser()));
+        // It has the browser: no need to load it again.
+        assert_eq!(
+            talk.command(with_browser("a")).send[0]["method"],
+            "session/prompt"
+        );
+        let (mut talk, _) = Talk::start(Some(browser()));
+        let old = talk.receive(&json!({"id": 1, "result": {}}));
+        assert!(old.unwrap_err().contains("cannot be given the browser"));
+    }
+
+    #[test]
+    fn the_browser_is_added_to_an_open_session() {
+        let mut talk = open_capable(None);
+        let step = talk.command(with_browser("go"));
+        assert_eq!(step.send[0]["method"], "session/load");
+        assert_eq!(step.send[0]["params"]["sessionId"], "s");
+        assert_eq!(step.send[0]["params"]["mcpServers"][0]["name"], "ferrite");
+        // The replay is not shown, and nothing can be allowed meanwhile.
+        let old = json!({"method": "session/update", "params": {"sessionId": "s", "update":
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "old"}}}});
+        assert!(talk.receive(&old).unwrap().events.is_empty());
+        let step = ask_permission(&mut talk, "s", options());
+        assert!(step.events.is_empty() && step.send[0]["result"]["outcome"].is_object());
+        let step = talk.receive(&json!({"id": 3, "result": {}})).unwrap();
+        assert_eq!(step.send[0]["params"]["prompt"][0]["text"], "go");
+        assert_eq!(talk.receive(&old).unwrap().events.len(), 1);
+        talk.receive(&json!({"id": 4, "result": {}})).unwrap();
+        assert_eq!(
+            talk.command(with_browser("more")).send[0]["method"],
+            "session/prompt"
+        );
+    }
+
+    #[test]
+    fn adding_the_browser_can_be_stopped_or_fail() {
+        let mut talk = open_capable(None);
+        talk.command(with_browser("go"));
+        assert!(talk.command(Command::Cancel).send.is_empty());
+        let step = talk.receive(&json!({"id": 3, "result": {}})).unwrap();
+        assert!(step.send.is_empty());
+        assert!(matches!(step.events[..], [Event::Unsent(None)]));
+        let mut talk = open_capable(None);
+        talk.command(with_browser("go"));
+        let step = talk
+            .receive(&json!({"id": 3, "error": {"message": "no"}}))
+            .unwrap();
+        assert!(matches!(&step.events[..], [Event::Unsent(Some(e))] if e == "no"));
+        assert_eq!(
+            talk.command(prompt("x")).send[0]["method"],
+            "session/prompt"
+        );
+        // A goose without the capability.
+        let mut talk = open();
+        let step = talk.command(with_browser("go"));
+        assert!(step.send.is_empty() && matches!(step.events[..], [Event::Unsent(Some(_))]));
+        assert_eq!(talk.command(prompt("x")).send.len(), 1);
     }
 
     fn ask_permission(talk: &mut Talk, session: &str, options: Value) -> Step {
@@ -379,9 +605,9 @@ mod tests {
     #[test]
     fn prompts_and_their_ends() {
         let mut talk = open();
-        let step = talk.command(Command::Prompt("hi".into()));
+        let step = talk.command(prompt("hi"));
         assert_eq!(step.send[0]["params"]["prompt"][0]["text"], "hi");
-        let step = talk.command(Command::Prompt("again".into()));
+        let step = talk.command(prompt("again"));
         assert!(step.send.is_empty() && matches!(step.events[..], [Event::Failed(_)]));
         assert_eq!(
             talk.command(Command::Cancel).send[0]["method"],
@@ -392,7 +618,7 @@ mod tests {
             .unwrap();
         assert!(matches!(step.events[..], [Event::Ended { stopped: true }]));
         assert!(talk.command(Command::Cancel).send.is_empty());
-        talk.command(Command::Prompt("x".into()));
+        talk.command(prompt("x"));
         let step = talk
             .receive(&json!({"id": 4, "error": {"message": "Internal error", "data": "no net"}}))
             .unwrap();
@@ -401,7 +627,7 @@ mod tests {
 
     #[test]
     fn a_failed_start_ends_the_connection() {
-        let (mut talk, _) = Talk::start();
+        let (mut talk, _) = Talk::start(None);
         assert!(talk
             .receive(&json!({"id": 1, "error": {"message": "no"}}))
             .is_err());
