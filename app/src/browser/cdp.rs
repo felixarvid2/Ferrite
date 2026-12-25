@@ -171,6 +171,32 @@ pub fn closed(browser_id: i32) {
     OBSERVERS.with(|o| o.borrow_mut().remove(&browser_id));
 }
 
+/// An answer from another target of the browser ([`request_to`]): CEF's own
+/// parser does not pass those on. True if it was one.
+fn session_reply(browser: Option<&mut Browser>, message: &[u8]) -> bool {
+    // Chromium writes the session last: most messages need no parsing.
+    let tail = &message[message.len().saturating_sub(96)..];
+    if !tail.windows(11).any(|w| w == b"\"sessionId\"") || message.len() > MAX_RESULT_BYTES {
+        return false;
+    }
+    let Ok(value) = serde_json::from_slice::<Value>(message) else {
+        return false;
+    };
+    if value.get("sessionId").is_none() {
+        return false;
+    }
+    let id = value.get("id").and_then(Value::as_i64);
+    let Some(id) = id.and_then(|id| i32::try_from(id).ok()) else {
+        return false;
+    };
+    let (success, result) = match value.get("error") {
+        Some(error) => (false, error),
+        None => (true, value.get("result").unwrap_or(&Value::Null)),
+    };
+    on_result(browser, id, success, result.to_string().as_bytes());
+    true
+}
+
 fn on_result(browser: Option<&mut Browser>, message_id: i32, success: bool, result: &[u8]) {
     let Some(p) = PENDING.with(|p| p.borrow_mut().remove(&message_id)) else {
         if !success {
@@ -209,7 +235,10 @@ wrap_dev_tools_message_observer! {
             browser: Option<&mut Browser>,
             message: Option<&[u8]>,
         ) -> ::std::os::raw::c_int {
-            super::extensions::on_message(browser, message.unwrap_or_default()) as i32
+            let message = message.unwrap_or_default();
+            let mut browser = browser;
+            let extension = super::extensions::on_message(browser.as_deref_mut(), message);
+            (extension || session_reply(browser, message)) as i32
         }
 
         fn on_dev_tools_method_result(

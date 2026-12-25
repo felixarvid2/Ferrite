@@ -130,10 +130,13 @@ pub fn inspect(mut browser: Browser, want: Want, done: impl FnOnce(Report) + 'st
     }));
     let id = browser.identifier();
     let late = inspection.clone();
-    post_local_delayed(TIMEOUT_MS, move || finish(&late, id, None, false));
+    let held = browser.clone();
+    post_local_delayed(TIMEOUT_MS, move || finish(&late, id, Some(held), false));
 
     FRAMES.with(|f| f.borrow_mut().insert(id, Vec::new()));
     let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true });
+    // Frames attached before are only told of again after a detach.
+    detach(&mut browser);
     let shared = inspection.clone();
     // Held until both the attaching and the main target have been started.
     step(
@@ -209,13 +212,17 @@ fn finish(inspection: &Shared, browser_id: i32, browser: Option<Browser>, only_i
             "Runtime.releaseObjectGroup",
             json!({ "objectGroup": GROUP }),
         );
-        cdp::send(
-            &mut b,
-            "Target.setAutoAttach",
-            json!({ "autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true }),
-        );
+        detach(&mut b);
     }
     done(report);
+}
+
+fn detach(browser: &mut Browser) {
+    cdp::send(
+        browser,
+        "Target.setAutoAttach",
+        json!({ "autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true }),
+    );
 }
 
 /// The frames of one DevTools target (the page, or another site's iframe).

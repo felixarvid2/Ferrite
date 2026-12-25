@@ -249,7 +249,7 @@ function openEditor(kind, id) {
   $("edit-save").textContent = item ? "Save" : "Create";
   const color = item ? item.color : ws.colors[1 + ws.list.length % (ws.colors.length - 1)];
   $("edit-colors").replaceChildren(...ws.colors.map(c => {
-    const b = el("button", "swatch");
+    const b = el("button", "color-dot");
     b.type = "button";
     b.dataset.c = c;
     b.title = c[0].toUpperCase() + c.slice(1);

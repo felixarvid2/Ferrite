@@ -187,6 +187,10 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 :root[data-theme="light"] [data-c="purple"] { --c: #6b46c1; } :root[data-theme="light"] [data-c="teal"] { --c: #0f766e; }
 :root[data-ws="grey"] { --ws: #9aa4b2; } :root[data-ws="blue"] { --ws: #6cb2f0; } :root[data-ws="green"] { --ws: #7fc97f; } :root[data-ws="amber"] { --ws: #f0b44c; }
 :root[data-ws="red"] { --ws: #ef7c7c; } :root[data-ws="pink"] { --ws: #ee8fc4; } :root[data-ws="purple"] { --ws: #b79bff; } :root[data-ws="teal"] { --ws: #4fd1c5; }
+:root[data-theme="light"][data-ws="grey"] { --ws: #5c6778; } :root[data-theme="light"][data-ws="blue"] { --ws: #1f6fb8; }
+:root[data-theme="light"][data-ws="green"] { --ws: #3b7a2a; } :root[data-theme="light"][data-ws="amber"] { --ws: #a45a0a; }
+:root[data-theme="light"][data-ws="red"] { --ws: #c0392b; } :root[data-theme="light"][data-ws="pink"] { --ws: #ad2f78; }
+:root[data-theme="light"][data-ws="purple"] { --ws: #6b46c1; } :root[data-theme="light"][data-ws="teal"] { --ws: #0f766e; }
 /* a thin line in the workspace's colour along the top of the tab strip */
 :root[data-ws] #tabstrip { position: relative; }
 :root[data-ws] #tabstrip::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--ws); pointer-events: none; }
@@ -217,8 +221,8 @@ body::after { content: ""; height: 1px; background: var(--line); flex: none; }
 #edit-name { width: 220px; height: 28px; padding: 0 10px; border-radius: var(--r); border: 0; background: var(--field); box-shadow: inset 0 0 0 1px var(--field-line); color: var(--ink); outline: none; user-select: text; }
 #edit-name:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 #edit-colors { display: flex; gap: 5px; margin: 0 4px; }
-.swatch { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--c); }
-.swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--c); }
+.color-dot { width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--c); }
+.color-dot[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bar), 0 0 0 4px var(--c); }
 #edit-own { display: flex; align-items: center; color: var(--ink); white-space: nowrap; }
 #edit-own-box:disabled { opacity: .5; }
 #edit-error { color: var(--danger); font-size: 12px; }
